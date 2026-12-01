@@ -63,8 +63,7 @@ gilrs = { version = "0.11", optional = true }
 approx = "0.5"
 bytemuck = { version = "1.12", features = ["derive"] }
 pollster = "1.0"
-memoffset = "0.9"
-crevice = { version = "0.20", features = ["glam"] }
+crevice = { version = "0.21", features = ["glam"] }
 ordered-float = "5"
 percent-encoding = { version = "2.3.0", optional = true }
 base64 = { version = "0.23", optional = true }
@@ -75,7 +74,7 @@ obj-rs = { version = "0.7.1", optional = true }
 num-traits = "0.2"
 
 [dev-dependencies]
-chrono = "0.4"
+jiff = "1.0"
 fern = "0.7"
 oorandom = "11"
 argh = "0.1"

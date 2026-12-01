@@ -1,0 +1,59 @@
+# cargo-deny configuration. Run with `cargo deny check` from the repo root.
+#
+# Goals (see CLAUDE.md):
+# - no unmaintained or vulnerable crates (RustSec advisory database)
+# - only licenses that are compatible with shipping on the App Store (no GPL/LGPL/AGPL)
+# - no crates from unexpected registries or git repositories
+
+[graph]
+# Empty = evaluate dependencies for every target platform, so iOS-, Android- and
+# wasm-only dependencies are checked too, not just the host's.
+targets = []
+all-features = true
+
+[advisories]
+# Every RustSec advisory kind (vulnerability, unmaintained, unsound) is an error by default.
+# To accept a specific advisory, add it here with a reason, e.g.
+# { id = "RUSTSEC-0000-0000", reason = "only used in examples; no maintained alternative yet" }
+ignore = []
+
+[licenses]
+# Only the licenses the current dependency tree actually needs. When a new crate needs a
+# license that isn't listed, check it is App Store compatible before adding it here.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    # File-level (weak) copyleft. Compatible with the App Store: it only requires that the
+    # source of the MPL-covered files stays available, which is true for unmodified
+    # crates.io crates. Used by `symphonia` (rodio's audio decoders) and `option-ext`
+    # (via `directories`). If an MPL crate is ever forked and modified, publish that fork.
+    "MPL-2.0",
+]
+confidence-threshold = 0.8
+exceptions = []
+
+[licenses.private]
+# Workspace crates marked `publish = false` don't need a license field.
+ignore = true
+registries = []
+
+[bans]
+# Duplicate versions are common in the wgpu/winit ecosystem; report them, don't fail.
+multiple-versions = "warn"
+wildcards = "allow"
+highlight = "all"
+deny = []
+skip = []
+skip-tree = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# skeptic fork used by doc_tests (see doc_tests/Cargo.toml).
+allow-git = ["https://github.com/Erk-/rust-skeptic.git"]
