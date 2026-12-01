@@ -1,0 +1,348 @@
+-- Luau definition file for the lez scripting API (crates/lez).
+--
+-- This describes the Lua-facing API for editor completion and type checking with
+-- luau-lsp. It does not run any code: the real implementations are the mlua bindings
+-- in crates/lez. Keep the two in sync: when a binding is added, changed or removed in
+-- Rust, update the matching line here in the same commit.
+--
+-- Status: covers the planned P0 API from the coverage checklist. Not every entry is
+-- implemented in crates/lez yet.
+--
+-- Editor setup (VS Code, "Luau Language Server" extension), in the game folder's
+-- .vscode/settings.json:
+--
+--   {
+--       "luau-lsp.platform.type": "standard",
+--       "luau-lsp.types.definitionFiles": ["<path to>/lua-api/lez.d.luau"]
+--   }
+--
+-- (The definitionFiles format has changed between luau-lsp versions; check the
+-- extension's README if the array form is rejected.)
+--
+-- Hooks are global functions defined by the game script. luau-lsp can't infer their
+-- parameter types, so annotate them to get completion:
+--
+--   function setup(ctx: Context) end
+--   function update(ctx: Context) end
+--   function draw(ctx: Context) end
+--   function key_down_event(ctx: Context, key_name: KeyName?, repeated: boolean) end
+--   function key_up_event(ctx: Context, key_name: KeyName?) end
+--   function mouse_button_down_event(ctx: Context, button: MouseButtonName, x: number, y: number) end
+--   function mouse_button_up_event(ctx: Context, button: MouseButtonName, x: number, y: number) end
+
+--------------------------------------------------------------------------------
+-- Value types (passed as plain Lua tables / strings / numbers)
+--------------------------------------------------------------------------------
+
+-- Each value type has exactly one form, so the same type works for storing values in
+-- your own tables and for passing them to the API.
+
+-- Components are 0..1; alpha defaults to 1. For hex strings use ggez.color_from_hex.
+export type Color = { r: number, g: number, b: number, a: number? }
+
+export type Vec2 = { x: number, y: number }
+
+export type Rect = { x: number, y: number, w: number, h: number }
+
+-- "fill", "line" (1px stroke), or a number for a stroke of that width.
+export type DrawMode = "fill" | "line" | number
+
+-- Every field is optional; `nil` / omitted means the ggez default.
+export type DrawParam = {
+    -- Position. Either x/y directly, or dest.
+    x: number?,
+    y: number?,
+    dest: Vec2?,
+    -- Rotation in radians.
+    rotation: number?,
+    -- A single number scales uniformly.
+    scale: (number | Vec2)?,
+    -- Origin for rotation/scale, as a fraction of the drawable's size (0..1).
+    offset: Vec2?,
+    color: Color?,
+    -- Source rectangle in UV space (0..1). See Image:uv_rect.
+    src: Rect?,
+    z: number?,
+}
+
+export type MouseButtonName = "Left" | "Right" | "Middle" | "Back" | "Forward"
+
+-- Physical key names: winit 0.30 KeyCode variant names.
+export type KeyName =
+      "Backquote"
+    | "Backslash"
+    | "BracketLeft"
+    | "BracketRight"
+    | "Comma"
+    | "Digit0"
+    | "Digit1"
+    | "Digit2"
+    | "Digit3"
+    | "Digit4"
+    | "Digit5"
+    | "Digit6"
+    | "Digit7"
+    | "Digit8"
+    | "Digit9"
+    | "Equal"
+    | "IntlBackslash"
+    | "IntlRo"
+    | "IntlYen"
+    | "KeyA"
+    | "KeyB"
+    | "KeyC"
+    | "KeyD"
+    | "KeyE"
+    | "KeyF"
+    | "KeyG"
+    | "KeyH"
+    | "KeyI"
+    | "KeyJ"
+    | "KeyK"
+    | "KeyL"
+    | "KeyM"
+    | "KeyN"
+    | "KeyO"
+    | "KeyP"
+    | "KeyQ"
+    | "KeyR"
+    | "KeyS"
+    | "KeyT"
+    | "KeyU"
+    | "KeyV"
+    | "KeyW"
+    | "KeyX"
+    | "KeyY"
+    | "KeyZ"
+    | "Minus"
+    | "Period"
+    | "Quote"
+    | "Semicolon"
+    | "Slash"
+    | "AltLeft"
+    | "AltRight"
+    | "Backspace"
+    | "CapsLock"
+    | "ContextMenu"
+    | "ControlLeft"
+    | "ControlRight"
+    | "Enter"
+    | "SuperLeft"
+    | "SuperRight"
+    | "ShiftLeft"
+    | "ShiftRight"
+    | "Space"
+    | "Tab"
+    | "Convert"
+    | "KanaMode"
+    | "Lang1"
+    | "Lang2"
+    | "Lang3"
+    | "Lang4"
+    | "Lang5"
+    | "NonConvert"
+    | "Delete"
+    | "End"
+    | "Help"
+    | "Home"
+    | "Insert"
+    | "PageDown"
+    | "PageUp"
+    | "ArrowDown"
+    | "ArrowLeft"
+    | "ArrowRight"
+    | "ArrowUp"
+    | "NumLock"
+    | "Numpad0"
+    | "Numpad1"
+    | "Numpad2"
+    | "Numpad3"
+    | "Numpad4"
+    | "Numpad5"
+    | "Numpad6"
+    | "Numpad7"
+    | "Numpad8"
+    | "Numpad9"
+    | "NumpadAdd"
+    | "NumpadBackspace"
+    | "NumpadClear"
+    | "NumpadClearEntry"
+    | "NumpadComma"
+    | "NumpadDecimal"
+    | "NumpadDivide"
+    | "NumpadEnter"
+    | "NumpadEqual"
+    | "NumpadHash"
+    | "NumpadMemoryAdd"
+    | "NumpadMemoryClear"
+    | "NumpadMemoryRecall"
+    | "NumpadMemoryStore"
+    | "NumpadMemorySubtract"
+    | "NumpadMultiply"
+    | "NumpadParenLeft"
+    | "NumpadParenRight"
+    | "NumpadStar"
+    | "NumpadSubtract"
+    | "Escape"
+    | "Fn"
+    | "FnLock"
+    | "PrintScreen"
+    | "ScrollLock"
+    | "Pause"
+    | "BrowserBack"
+    | "BrowserFavorites"
+    | "BrowserForward"
+    | "BrowserHome"
+    | "BrowserRefresh"
+    | "BrowserSearch"
+    | "BrowserStop"
+    | "Eject"
+    | "LaunchApp1"
+    | "LaunchApp2"
+    | "LaunchMail"
+    | "MediaPlayPause"
+    | "MediaSelect"
+    | "MediaStop"
+    | "MediaTrackNext"
+    | "MediaTrackPrevious"
+    | "Power"
+    | "Sleep"
+    | "AudioVolumeDown"
+    | "AudioVolumeMute"
+    | "AudioVolumeUp"
+    | "WakeUp"
+    | "Meta"
+    | "Hyper"
+    | "Turbo"
+    | "Abort"
+    | "Resume"
+    | "Suspend"
+    | "Again"
+    | "Copy"
+    | "Cut"
+    | "Find"
+    | "Open"
+    | "Paste"
+    | "Props"
+    | "Select"
+    | "Undo"
+    | "Hiragana"
+    | "Katakana"
+    | "F1"
+    | "F2"
+    | "F3"
+    | "F4"
+    | "F5"
+    | "F6"
+    | "F7"
+    | "F8"
+    | "F9"
+    | "F10"
+    | "F11"
+    | "F12"
+    | "F13"
+    | "F14"
+    | "F15"
+    | "F16"
+    | "F17"
+    | "F18"
+    | "F19"
+    | "F20"
+    | "F21"
+    | "F22"
+    | "F23"
+    | "F24"
+    | "F25"
+    | "F26"
+    | "F27"
+    | "F28"
+    | "F29"
+    | "F30"
+    | "F31"
+    | "F32"
+    | "F33"
+    | "F34"
+    | "F35"
+
+--------------------------------------------------------------------------------
+-- The `ggez` table: functions that don't need ctx (registered in register_globals)
+--------------------------------------------------------------------------------
+
+declare ggez: {
+    -- "#rrggbb" or "#rrggbbaa" (the leading '#' is optional) -> Color with 0..1 components.
+    -- Errors on any other format.
+    color_from_hex: (hex: string) -> Color,
+}
+
+--------------------------------------------------------------------------------
+-- Userdata types
+--------------------------------------------------------------------------------
+
+-- A GPU texture. Cheap to keep around; create once (e.g. in load) and reuse.
+declare extern type Image with
+    function width(self): number
+    function height(self): number
+    -- UV-space rectangle for a pixel region, for use as DrawParam.src (sprite sheets).
+    -- Returns x, y, w, h.
+    function uv_rect(self, x: number, y: number, width: number, height: number): (number, number, number, number)
+end
+
+-- Geometry stored on the GPU. Create once and reuse.
+declare extern type Mesh with
+end
+
+declare extern type Context with
+    -- Time
+    function delta(self): number
+    function fps(self): number
+    -- For fixed timesteps: `while ctx:check_update_time(60) do ... end`
+    function check_update_time(self, target_fps: number): boolean
+
+    -- Keyboard (physical keys)
+    function is_key_down(self, key_name: KeyName): boolean
+    function is_key_just_pressed(self, key_name: KeyName): boolean
+    function is_key_just_released(self, key_name: KeyName): boolean
+
+    -- Mouse
+    -- Returns x, y.
+    function mouse_position(self): (number, number)
+    function is_mouse_button_down(self, button: MouseButtonName): boolean
+    function is_mouse_button_just_pressed(self, button: MouseButtonName): boolean
+    function is_mouse_button_just_released(self, button: MouseButtonName): boolean
+
+    -- Window
+    -- Returns width, height.
+    function drawable_size(self): (number, number)
+    function set_window_title(self, title: string): ()
+
+    -- Lifecycle
+    function request_quit(self): ()
+
+    -- Constructors
+    -- Paths are inside the ggez resource filesystem, e.g. "/player.png".
+    function new_image(self, path: string): Image
+    -- A canvas drawing to the window, cleared to clear_color (or not cleared if nil).
+    -- Must be finished with canvas:finish(ctx) within the same draw.
+    function new_canvas(self, clear_color: Color?): Canvas
+    function new_circle(self, mode: DrawMode, x: number, y: number, radius: number, color: Color, tolerance: number?): Mesh
+    function new_rectangle(self, mode: DrawMode, bounds: Rect, color: Color): Mesh
+    function new_text(self, contents: string): Text
+end
+
+declare extern type Text with
+    function set_scale(self, scale: number): ()
+    function set_font(self, font_name: string): ()
+    -- Returns width, height.
+    function measure(self, ctx: Context): (number, number)
+end
+
+-- Anything canvas:draw accepts: a built-in drawable, or any table with a
+-- `draw(self, canvas, param)` method.
+export type Drawable = Image | Mesh | Text | { draw: (any, Canvas, DrawParam?) -> () }
+
+declare extern type Canvas with
+    -- `canvas:draw(image)`, `canvas:draw(mesh, {x = 10, y = 20})`, `canvas:draw(my_table)`
+    function draw(self, drawable: Drawable, param: DrawParam?): ()
+    -- Submits the canvas. A canvas can only be finished once.
+    function finish(self, ctx: Context): ()
+end

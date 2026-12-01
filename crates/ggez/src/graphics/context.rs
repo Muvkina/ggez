@@ -441,7 +441,9 @@ impl GraphicsContext {
 
         this.add_font(
             "LiberationMono-Regular",
-            FontData::from_slice(include_bytes!("../../resources/LiberationMono-Regular.ttf"))?,
+            FontData::from_slice(include_bytes!(
+                "../../../../resources/LiberationMono-Regular.ttf"
+            ))?,
         );
 
         Ok(this)

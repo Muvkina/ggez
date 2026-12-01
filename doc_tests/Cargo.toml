@@ -9,7 +9,7 @@ skeptic = { git = "https://github.com/Erk-/rust-skeptic.git", branch = "fix-rust
 
 
 [dev-dependencies]
-ggez = { path = ".." }
+ggez = { path = "../crates/ggez" }
 
 rand = "0.10"
 oorandom = "11"
