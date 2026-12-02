@@ -18,8 +18,14 @@ const DEFAULT_CURVE_TOLERANCE: f32 = 0.1;
 #[derive(Clone)]
 pub struct LMesh(pub Mesh);
 
-/// No methods yet; meshes are created by the constructors below and passed to `canvas:draw`.
-impl UserData for LMesh {}
+impl UserData for LMesh {
+    fn add_methods<Methods: UserDataMethods<Self>>(methods: &mut Methods) {
+        // The smallest Rect containing every vertex, in the mesh's own coordinates.
+        methods.add_method("bounding_box", |_lua, this, ()| {
+            Ok(LRect(this.0.bounding_box()))
+        });
+    }
+}
 
 /// Adds the mesh constructors to `ctx.graphics`.
 pub(super) fn add_graphics_methods(methods: &mut impl UserDataMethods<GraphicsApi>) {

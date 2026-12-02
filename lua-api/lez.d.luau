@@ -87,7 +87,30 @@ export type DrawParam = {
     -- Source rectangle in UV space (0..1). See Image:uv_rect.
     src: Rect?,
     z: number?,
+    -- ggez shorthand for position AND scale: x/y are the position, w/h are scale factors
+    -- (not pixels). Can't be combined with x/y, dest or scale.
+    dest_rect: Rect?,
 }
+
+export type BlendModeName = "Alpha" | "Add" | "Subtract" | "Invert" | "Multiply" | "Replace" | "Lighten" | "Darken" | "Premultiplied"
+
+-- "Nearest" keeps pixel art crisp when scaled; "Linear" smooths it.
+export type SamplerName = "Nearest" | "Linear"
+
+-- Alignment along one axis: start (left/top), center, or end (right/bottom).
+export type TextAlign = "Begin" | "Middle" | "End"
+
+-- Part of a Text with its own font, scale or color (each defaults to the Text's own).
+export type TextFragment = {
+    text: string,
+    -- A name from ctx.graphics:load_font, or "LiberationMono-Regular" (built in).
+    font: string?,
+    -- Pixel height; above 0.
+    scale: number?,
+    color: Color?,
+}
+
+export type ModifierName = "Shift" | "Control" | "Alt" | "Super"
 
 export type MouseButtonName = "Left" | "Right" | "Middle" | "Back" | "Forward"
 
@@ -384,6 +407,18 @@ export type KeyName =
 --------------------------------------------------------------------------------
 
 declare ggez: {
+    -- ggez's named colors. They're read-only: copy one to change it,
+    -- e.g. `{ r = ggez.Color.RED.r, g = 0.5, b = 0, a = 1 }`.
+    Color: {
+        WHITE: Color,
+        BLACK: Color,
+        RED: Color,
+        GREEN: Color,
+        BLUE: Color,
+        CYAN: Color,
+        MAGENTA: Color,
+        YELLOW: Color,
+    },
     -- "#rrggbb" or "#rrggbbaa" (the leading '#' is optional) -> Color with 0..1 components.
     -- Errors on any other format.
     color_from_hex: (hex: string) -> Color,
@@ -419,6 +454,8 @@ end
 
 -- Geometry stored on the GPU. Create once and reuse.
 declare extern type Mesh with
+    -- The smallest Rect containing every vertex, in the mesh's own coordinates.
+    function bounding_box(self): Rect
 end
 
 -- ctx.time
@@ -428,6 +465,12 @@ declare extern type Time with
     function fps(self): number
     -- For fixed timesteps: `while ctx.time:check_update_time(60) do ... end`
     function check_update_time(self, target_fps: number): boolean
+    -- Seconds per frame, averaged over recent frames (steadier than delta).
+    function average_delta(self): number
+    -- Seconds since the game started.
+    function time_since_start(self): number
+    -- Frames since the game started.
+    function ticks(self): number
 end
 
 -- ctx.keyboard: physical keys, named by winit KeyCode (layout-independent).
@@ -435,6 +478,8 @@ declare extern type Keyboard with
     function is_down(self, key_name: KeyName): boolean
     function is_just_pressed(self, key_name: KeyName): boolean
     function is_just_released(self, key_name: KeyName): boolean
+    -- "Super" is Command on macOS and the Windows key elsewhere.
+    function is_modifier_down(self, modifier: ModifierName): boolean
 end
 
 -- ctx.mouse
@@ -450,6 +495,11 @@ declare extern type Mouse with
     function set_cursor(self, cursor: CursorName): ()
     -- Moves the cursor, in window coordinates.
     function set_position(self, x: number, y: number): ()
+    -- Movement since the last frame. Returns dx, dy.
+    function delta(self): (number, number)
+    function is_visible(self): boolean
+    function is_grabbed(self): boolean
+    function cursor(self): CursorName
 end
 
 -- ctx.window. Sizes and positions are in physical pixels.
@@ -569,6 +619,10 @@ declare extern type Graphics with
     -- Images
     -- Paths are inside the ggez resource filesystem, e.g. "/player.png".
     function new_image(self, path: string): Image
+    -- A solid image, white if color is nil. Both sides must be at least 1.
+    function new_image_from_color(self, width: number, height: number, color: Color?): Image
+    -- An encoded image (PNG, JPEG, ...) held in a string, e.g. from ctx.fs:read.
+    function new_image_from_bytes(self, bytes: string): Image
     -- A fixed-size render target. samples is 1 (default) or 4 (MSAA).
     function new_canvas_image(self, width: number, height: number, samples: number?): Image
     -- A render target sized as a fraction of the window (both default 1.0). samples is 1 or 4.
@@ -597,7 +651,11 @@ declare extern type Graphics with
     function new_polygon(self, mode: DrawMode, points: { Vec2 }, color: Color): Mesh
 
     -- Text
-    function new_text(self, contents: string): Text
+    -- A string, or a list of fragments (strings or TextFragment tables).
+    function new_text(self, content: string | { string | TextFragment }): Text
+    -- Loads a TTF/OTF font from the project and registers it under name, for
+    -- text:set_font(name) and fragments. Loading a name again replaces it.
+    function load_font(self, name: string, path: string): ()
 end
 
 -- The ctx passed to every hook. Only valid during that hook call: storing ctx (or one of
@@ -616,10 +674,23 @@ declare extern type Context with
 end
 
 declare extern type Text with
+    -- Pixel height; above 0.
     function set_scale(self, scale: number): ()
+    -- A name from ctx.graphics:load_font, or "LiberationMono-Regular" (built in).
     function set_font(self, font_name: string): ()
     -- Returns width, height.
     function measure(self, ctx: Context): (number, number)
+    function add(self, fragment: string | TextFragment): ()
+    function clear(self): ()
+    -- All fragments' text joined together.
+    function contents(self): string
+    -- The box the text is laid out in; math.huge means unbounded (the default).
+    function set_bounds(self, width: number, height: number): ()
+    -- Whether lines wrap at the bounds' width (default true).
+    function set_wrap(self, wrap: boolean): ()
+    -- Alignment relative to the draw position: with "Middle" the text is centered on it.
+    -- vertical defaults to "Begin".
+    function set_layout(self, horizontal: TextAlign, vertical: TextAlign?): ()
 end
 
 -- Anything canvas:draw accepts: a built-in drawable, or any table with a
@@ -631,4 +702,19 @@ declare extern type Canvas with
     function draw(self, drawable: Drawable, param: DrawParam?): ()
     -- Submits the canvas. A canvas can only be finished once.
     function finish(self, ctx: Context): ()
+    function set_sampler(self, sampler: SamplerName): ()
+    function set_default_sampler(self): ()
+    function set_blend_mode(self, mode: BlendModeName): ()
+    -- "Custom" never comes from scripts; it's only for modes built in Rust.
+    function blend_mode(self): BlendModeName | "Custom"
+    -- Only pixels inside rect are drawn. Errors for an empty rect or one starting outside
+    -- the canvas; the rest is clamped to the canvas.
+    function set_scissor_rect(self, rect: Rect): ()
+    function scissor_rect(self): Rect
+    function set_default_scissor_rect(self): ()
+    -- The part of the game world that fills the canvas, e.g. { x = 0, y = 0, w = 320, h = 180 }
+    -- for a fixed virtual resolution scaled to the window.
+    function set_screen_coordinates(self, rect: Rect): ()
+    -- nil unless set_screen_coordinates was used.
+    function screen_coordinates(self): Rect?
 end

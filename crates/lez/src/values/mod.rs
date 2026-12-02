@@ -9,13 +9,17 @@ mod json;
 mod math;
 mod names;
 mod options;
+mod text_fragment;
 
 pub use color::{LColor, parse_hex_color};
 pub use draw_param::{LDrawMode, LDrawParam};
 pub use json::{decode_json, encode_json};
 pub use math::{LRect, LVec2, LVec3};
-pub(crate) use names::{key_code, mouse_button};
+pub(crate) use names::{
+    blend_mode, blend_mode_name, key_code, modifier, mouse_button, sampler, text_align,
+};
 pub use options::{LCursorIcon, LFullscreenType, merge_window_mode};
+pub use text_fragment::{LTextFragment, check_text_scale};
 
 use mlua::{Error as LuaError, Result as LuaResult, Table, Value};
 

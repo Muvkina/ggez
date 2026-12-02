@@ -8,7 +8,11 @@ use super::{LColor, LRect, LVec2, conversion_error, read_number};
 
 /// A `DrawParam` from an optional Lua table. Every field is optional, and `nil` means
 /// `DrawParam::new()`. Fields: `x`/`y` or `dest`, `rotation`, `scale` (number or Vec2),
-/// `offset`, `color`, `src`, `z`.
+/// `offset`, `color`, `src`, `z`, and `dest_rect`.
+///
+/// `dest_rect = { x, y, w, h }` is ggez's shorthand for position *and scale*: `w`/`h` are scale
+/// factors, not pixels. It can't be combined with `x`/`y`, `dest` or `scale`, which would
+/// overwrite each other.
 pub struct LDrawParam(pub DrawParam);
 
 impl FromLua for LDrawParam {
@@ -19,6 +23,17 @@ impl FromLua for LDrawParam {
             other => return Err(conversion_error(&other, "DrawParam")),
         };
         let mut param = DrawParam::new();
+
+        if let Some(dest_rect) = table.get::<Option<LRect>>("dest_rect")? {
+            for conflicting_key in ["x", "y", "dest", "scale"] {
+                if table.contains_key(conflicting_key)? {
+                    return Err(LuaError::runtime(format!(
+                        "draw param 'dest_rect' sets position and scale, so it can't be combined with '{conflicting_key}'"
+                    )));
+                }
+            }
+            param = param.dest_rect(dest_rect.0);
+        }
 
         // Position: either `dest = { x, y }` or `x`/`y` directly on the param table.
         if let Some(dest) = table.get::<Option<LVec2>>("dest")? {
@@ -144,6 +159,24 @@ mod tests {
         assert_eq!(param.color, Color::new(1.0, 0.0, 0.0, 1.0));
         assert_eq!(param.src, Rect::new(0.0, 0.0, 0.5, 0.5));
         assert_eq!(param.z, 3);
+    }
+
+    #[test]
+    fn dest_rect_sets_position_and_scale() {
+        let lua = Lua::new();
+        let param = draw_param_from_script(
+            &lua,
+            "return { dest_rect = { x = 1, y = 2, w = 3, h = 4 } }",
+        )
+        .unwrap();
+        let (dest, scale, _) = dest_scale_rotation(&param);
+        assert_eq!((dest, scale), (Vec2::new(1.0, 2.0), Vec2::new(3.0, 4.0)));
+        let error = draw_param_from_script(
+            &lua,
+            "return { dest_rect = { x = 1, y = 2, w = 3, h = 4 }, scale = 2 }",
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("'scale'"), "{error}");
     }
 
     #[test]

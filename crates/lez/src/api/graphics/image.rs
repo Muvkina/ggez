@@ -2,11 +2,12 @@
 //! `new_canvas_image(...)` and `new_screen_image(...)`.
 
 use ggez::graphics::{Image, ScreenImage};
-use mlua::{Error as LuaError, Result as LuaResult, UserData, UserDataMethods};
+use mlua::{Error as LuaError, LuaString, Result as LuaResult, UserData, UserDataMethods};
 
 use super::GraphicsApi;
 use crate::api::context::ContextHandle;
 use crate::error::GameResultExt;
+use crate::values::LColor;
 
 /// MSAA sample counts every wgpu backend supports (WebGPU only allows these two).
 const SUPPORTED_SAMPLE_COUNTS: [u32; 2] = [1, 4];
@@ -60,6 +61,20 @@ pub(crate) fn check_sample_count(samples: u32) -> LuaResult<u32> {
     }
 }
 
+/// Checks an image size before it reaches wgpu, which panics on a zero-sized texture.
+///
+/// # Errors
+///
+/// Returns a Lua runtime error unless both sides are at least 1.
+fn check_image_size(width: u32, height: u32) -> LuaResult<()> {
+    if width == 0 || height == 0 {
+        return Err(LuaError::runtime(format!(
+            "image size must be at least 1x1 (got {width}x{height})"
+        )));
+    }
+    Ok(())
+}
+
 /// Adds the image constructors to `ctx.graphics`.
 pub(super) fn add_graphics_methods(methods: &mut impl UserDataMethods<GraphicsApi>) {
     // `new_image(path)`: paths are inside the resource filesystem, e.g. `"/player.png"`.
@@ -71,16 +86,37 @@ pub(super) fn add_graphics_methods(methods: &mut impl UserDataMethods<GraphicsAp
             .map(LImage)
     });
 
+    // `new_image_from_color(width, height, color?)`: a solid image, white by default.
+    methods.add_method(
+        "new_image_from_color",
+        |_lua, graphics, (width, height, color): (u32, u32, Option<LColor>)| {
+            check_image_size(width, height)?;
+            let color = color.map(|color| color.0);
+            graphics
+                .0
+                .with(|ctx| LImage(Image::from_color(ctx, width, height, color)))
+        },
+    );
+
+    // `new_image_from_bytes(bytes)`: an encoded image (PNG, JPEG, ...) held in a string,
+    // e.g. from `ctx.fs:read`.
+    methods.add_method(
+        "new_image_from_bytes",
+        |_lua, graphics, encoded_bytes: LuaString| {
+            graphics
+                .0
+                .with(|ctx| Image::from_bytes(ctx, &encoded_bytes.as_bytes()))?
+                .lua()
+                .map(LImage)
+        },
+    );
+
     // `new_canvas_image(width, height, samples?)`: a fixed-size render target in the window's
     // surface format. Draw into it with `new_image_canvas`, then draw it like any image.
     methods.add_method(
         "new_canvas_image",
         |_lua, graphics, (width, height, samples): (u32, u32, Option<u32>)| {
-            if width == 0 || height == 0 {
-                return Err(LuaError::runtime(format!(
-                    "canvas image size must be at least 1x1 (got {width}x{height})"
-                )));
-            }
+            check_image_size(width, height)?;
             let samples = check_sample_count(samples.unwrap_or(1))?;
             graphics
                 .0

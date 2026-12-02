@@ -2,13 +2,15 @@
 
 use ggez::Context;
 use ggez::glam::Vec2;
-use ggez::input::mouse::{set_cursor_grabbed, set_cursor_hidden, set_cursor_type, set_position};
+use ggez::input::mouse::{
+    cursor_grabbed, set_cursor_grabbed, set_cursor_hidden, set_cursor_type, set_position,
+};
 use ggez::winit::keyboard::PhysicalKey;
-use mlua::{UserData, UserDataFields, UserDataMethods};
+use mlua::{LuaSerdeExt, UserData, UserDataFields, UserDataMethods};
 
 use super::context::{ContextHandle, add_namespace};
 use crate::error::GameResultExt;
-use crate::values::{LCursorIcon, key_code, mouse_button};
+use crate::values::{LCursorIcon, key_code, modifier, mouse_button};
 
 /// The `ctx.keyboard` namespace. Keys are physical keys named by winit `KeyCode` variant
 /// (`"KeyA"`, `"Space"`, `"ArrowLeft"`, ...), so they don't depend on the keyboard layout.
@@ -31,6 +33,12 @@ impl UserData for KeyboardApi {
             this.0
                 .with(|ctx| ctx.keyboard.is_physical_key_just_released(&physical_key))
         });
+        // "Shift", "Control", "Alt" or "Super" (Command on macOS, Windows key elsewhere).
+        methods.add_method("is_modifier_down", |_lua, this, modifier_name: String| {
+            let modifier_flag = modifier(&modifier_name)?;
+            this.0
+                .with(|ctx| ctx.keyboard.active_modifiers.contains(modifier_flag))
+        });
     }
 }
 
@@ -45,6 +53,22 @@ impl UserData for MouseApi {
                 let position = ctx.mouse.position();
                 (position.x, position.y)
             })
+        });
+        // Movement since the last frame: `local dx, dy = ctx.mouse:delta()`.
+        methods.add_method("delta", |_lua, this, ()| {
+            this.0.with(|ctx| {
+                let delta = ctx.mouse.delta();
+                (delta.x, delta.y)
+            })
+        });
+        methods.add_method("is_visible", |_lua, this, ()| {
+            this.0.with(|ctx| !ctx.mouse.cursor_hidden())
+        });
+        methods.add_method("is_grabbed", |_lua, this, ()| this.0.with(cursor_grabbed));
+        // The cursor's winit `CursorIcon` name, e.g. "Default".
+        methods.add_method("cursor", |lua, this, ()| {
+            let cursor_icon = this.0.with(|ctx| ctx.mouse.cursor_type())?;
+            lua.to_value(&cursor_icon)
         });
         methods.add_method("is_down", |lua, this, button_name: String| {
             let button = mouse_button(lua, button_name)?;

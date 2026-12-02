@@ -1,0 +1,265 @@
+# lez: Lua API coverage checklist
+
+Which parts of ggez's public API scripts can reach, and what's left. The design rules live in
+`CLAUDE.md` (architecture) and `PLAN.md` (Phase 0); the exact script-facing signatures live in
+`lez.d.luau`. Update this file in the same change as a binding.
+
+Priority tiers:
+
+- **P0**: needed to make a playable game (draw shapes/images/text, input, time).
+- **P1**: common game needs (audio, files, window control, more drawables).
+- **P2**: advanced or niche (shaders, instancing, gamepad, sampler/blend, projection).
+- **Skip**: Rust-only plumbing that shouldn't be exposed.
+
+Status markers: `[*]` done, `[~]` partly done (see the note), `[ ]` not started.
+**Deferred:** notes say why an item waits, so "not started" doesn't read as "forgotten".
+
+Last status update: 2026-12-02, checked against `crates/lez/src`.
+
+---
+
+## Open issues
+
+- [ ] **Gamepad events and state** need a Lua mapping for gilrs gamepad IDs (section 6).
+- [ ] **Logical keys** aren't bound yet (section 4).
+- [ ] **Hot reload must clear the `require` cache** (PLAN Phase 5, `lez_reload_script`).
+- [ ] **No drift test yet** between the bindings and `lez.d.luau` (PLAN "Verification").
+- [ ] **Bool options accept any value**: mlua converts every non-nil, non-false value to `true`,
+      so `vsync = "yes"` is accepted. luau-lsp catches it through the declared types.
+
+## 0. Infrastructure
+
+- [*] `lez` is lib + bin (`src/lib.rs`, thin `src/main.rs`)
+- [*] Error bridge between `GameError` and `mlua::Error`, keeping the Lua traceback (`error.rs`)
+- [*] `LuaGame` runner implementing `EventHandler` with one `call_hook` helper (`runtime.rs`)
+- [*] Script loading: `/main.luau` through ggez's `Filesystem`, chunk name `@/main.luau`
+- [*] CLI: `lez [project_folder]`
+- [*] `require` for multi-file games (`require.rs`, `VfsRequirer`): `./`, `../`, `init.luau` folder
+      modules, `.luaurc` aliases, `@self`; project files only, case-sensitive everywhere
+- [*] `conf.luau` read before the window opens (`conf.rs`); ggez's `conf.toml` turned off
+- [*] Global `ggez` table for functions and constants that don't need ctx (`api/globals.rs`)
+- [*] Optional hooks: a missing global is a no-op
+- [*] `lez::register(lua, filesystem)` entry point; `lua.sandbox(true)` is its last step
+- [*] ctx namespaces (`ctx.time`, `ctx.keyboard`, `ctx.mouse`, `ctx.window`, `ctx.graphics`,
+      `ctx.audio`, `ctx.fs`), each borrowing `Context` per call through `ContextHandle`
+
+## 1. Event hooks (`event::EventHandler`)
+
+- [*] P0 `setup(ctx)`: lez-only, once after the script loads
+- [*] P0 `update(ctx)`, `draw(ctx)`
+- [*] P0 `key_down_event(ctx, key_name, repeated)` / `key_up_event(ctx, key_name)`: physical key
+      names (`"KeyA"`); no logical key or modifiers yet
+- [*] P0 `mouse_button_down_event` / `mouse_button_up_event(ctx, button, x, y)`: button name, or
+      `nil` for `Other(n)` buttons
+- [*] P1 `mouse_motion_event(ctx, x, y, dx, dy)`, `mouse_wheel_event(ctx, x, y)`
+- [*] P1 `text_input_event(ctx, text)`: lez-only, derived from key presses (control characters
+      filtered out)
+- [*] P1 `resize_event(ctx, width, height)`, `focus_event(ctx, gained)`
+- [*] P1 `quit_event(ctx)`: return `true` to cancel; no automatic Escape-to-quit
+- [*] P1 `mouse_enter_or_leave(ctx, entered)`
+- [*] P2 `raw_mouse_motion_event(ctx, dx, dy)`
+- [*] Errors: printed with hook name and traceback (`on_error`), then ggez's default (close)
+- [ ] P2 `touch_event`: stays ggez's mouse emulation until PLAN Phase 2 (`touch_event(ctx, touch)`)
+- [ ] P2 `gamepad_button_down_event` / `gamepad_button_up_event` / `gamepad_axis_event`. Deferred
+      with section 6.
+
+## 2. Context
+
+- [*] P0 `ctx:request_quit()`
+- [ ] P2 `ctx:conf()`: read-only snapshot of the current `Conf`. Deferred: niche.
+
+## 3. Time (`ctx.time`)
+
+- [*] P0 `delta()` (seconds), `fps()`
+- [*] P1 `check_update_time(target_fps)`
+- [*] P1 `average_delta()`, `time_since_start()` (seconds), `ticks()`
+- [ ] P2 `remaining_update_time()`. Deferred: niche; add when someone needs it.
+- [ ] Skip: `tick`, `sleep`, `yield_now`, `new`
+
+## 4. Keyboard (`ctx.keyboard`)
+
+- [*] P0 `is_down(key)`, `is_just_pressed(key)`, `is_just_released(key)`: physical keys by winit
+      `KeyCode` name
+- [*] P1 `is_modifier_down("Shift" | "Control" | "Alt" | "Super")`
+- [ ] P1 logical keys (`winit::keyboard::Key`): `is_logical_down(...)` and friends. Deferred:
+      a fiddly mapping, and PLAN Phase 1 step 5 (`InputEvent`) may change how keys arrive.
+- [ ] P1 `is_key_repeated()`. Deferred with logical keys; `key_down_event` already gets
+      `repeated`.
+- [ ] Skip: `save_keyboard_state`, `new`
+
+## 5. Mouse (`ctx.mouse`)
+
+- [*] P0 `position()` -> x, y
+- [*] P0 `is_down(button)`, `is_just_pressed(button)`, `is_just_released(button)`
+- [*] P1 `set_visible(bool)`, `set_grabbed(bool)`, `set_position(x, y)`
+- [*] P2 `set_cursor(name)`: winit `CursorIcon` names
+- [*] P1 `delta()` -> dx, dy
+- [*] P1 getters: `is_visible()`, `is_grabbed()`, `cursor()`
+- [ ] P2 `raw_delta()`. Deferred: `raw_mouse_motion_event` covers it; add if needed.
+- [ ] Skip: `handle_move`, `handle_motion`, `reset_delta`, `save_mouse_state`, `last_delta`
+
+## 6. Gamepad (`ctx.gamepad`) (P2)
+
+Deferred until after PLAN Phase 1 step 5: gamepad IDs need a design, and the host-neutral
+`InputEvent` rework changes how gamepad events arrive, so bind it once on the new path.
+
+- [ ] Gamepad ID <-> Lua integer mapping (gilrs `GamepadId` is opaque)
+- [ ] `list()` -> array of IDs
+- [ ] `is_down(id, button)`, `axis(id, axis)`
+- [ ] Hooks in section 1
+
+## 7. Window (`ctx.window`)
+
+- [*] P0 `drawable_size()` -> width, height
+- [*] P1 `size()`, `set_title(title)`, `set_resizable(bool)`, `set_drawable_size(width, height)`
+- [*] P1 `set_fullscreen("Windowed" | "True" | "Desktop")`
+- [*] P1 `position()` / `set_position(x, y)` (physical pixels, so they round-trip)
+- [*] P2 `set_mode(table)`: partial `WindowMode`, merged over the current mode; unknown keys error
+- [*] P2 `set_icon(path)`, `supported_resolutions()` -> `{ { width, height } }`
+- [*] P1 fonts: `ctx.graphics:load_font(name, path)` (section 13)
+- [ ] Skip: `wgpu`, `window`, `commands`, `begin_frame`, `end_frame`, `present`, `frame`,
+      `surface_format`, `new`
+
+## 8. Canvas (`ctx.graphics:new_*canvas`)
+
+- [*] P0 `new_canvas(clear_color?)`: draws to the window
+- [*] P1 `new_image_canvas(image, clear_color?)`: render to texture
+- [*] P2 `new_screen_image_canvas`, `new_msaa_canvas`, `new_screen_msaa_canvas`
+- [*] P0 `draw(drawable, param?)`: Image, Mesh, Text, and Lua tables with a `draw(self, canvas,
+      param)` method
+- [*] P0 `finish(ctx)`: consumes the canvas; a second call errors
+- [*] P1 `set_screen_coordinates(rect)` / `screen_coordinates()` (zero or non-finite size errors)
+- [*] P1 `set_scissor_rect(rect)` / `scissor_rect()` / `set_default_scissor_rect()`
+- [*] P1 `set_blend_mode(name)` / `blend_mode()`: CamelCase names (`"Alpha"`, `"Add"`, ...)
+- [*] P1 `set_sampler("Nearest" | "Linear")` / `set_default_sampler()`
+- [ ] P1 `draw_textured_mesh(mesh, image, param)`. Deferred: PLAN Phase 1 step 8 consolidates
+      the canvas internals it touches; bind after that, with the 3D bindings.
+- [ ] P2 `draw` for `InstanceArray` and `Quad`. Deferred with section 14.
+- [ ] P2 `set_projection` / `mul_projection` / `projection`. Deferred: needs the matrix value
+      type the 3D bindings define.
+- [ ] P2 `set_shader(shader)` / `set_default_shader()` / text shader variants. Deferred with
+      section 15.
+- [ ] P2 `draw_instanced_mesh(mesh, instances, param)`. Deferred with section 14.
+- [ ] P2 `set_premultiplied_text(bool)`. Deferred: niche.
+- [ ] Skip / hard: `set_sort_by` (takes a `fn` pointer, not a closure), `set_shader_params`
+      (generic `AsStd140` uniforms; needs a dynamic uniform design)
+
+## 9. DrawParam (optional table, `values/draw_param.rs`)
+
+- [*] P0 `x`, `y` or `dest`, `rotation`, `scale` (number or Vec2), `offset`, `color`
+- [*] P1 `src` (Rect in UV space; see `image:uv_rect`), `z`
+- [*] P1 `dest_rect`: ggez's meaning (x/y position, w/h *scale*); errors if combined with
+      `x`/`y`/`dest`/`scale`
+- [ ] P2 `transform` (matrix). Deferred: needs the matrix value type from the 3D bindings.
+
+## 10. Value types (`values/`)
+
+- [*] P0 `Color { r, g, b, a? }` (0..1), argument and return value; hex through
+      `ggez.color_from_hex`
+- [*] P0 named colors `ggez.Color.WHITE`, `BLACK`, `RED`, `GREEN`, `BLUE`, `CYAN`, `MAGENTA`,
+      `YELLOW` (read-only tables)
+- [*] P0 `Vec2 { x, y }`, `Vec3 { x, y, z? }`, `Rect { x, y, w, h }`
+- [*] P0 `DrawMode`: `"fill"`, `"line"`, or a stroke width number
+- [*] P1 `ggez.json_encode(value, pretty?)` / `ggez.json_decode(text)`
+- [ ] P1 Rect helpers (`contains`, `overlaps`, `center`, ...). Deferred: a question of a Luau
+      standard library (plain Luau modules via `require`) rather than bindings; decide once
+      `require` has been used for a while.
+- [ ] P1 `Color` helpers: `from_rgba_u32`, `to_rgba`. Deferred with the Rect helpers.
+- [ ] P2 `LinearColor`. Deferred: niche.
+
+## 11. Image (`ctx.graphics`)
+
+- [*] P0 `new_image(path)`; `width()`, `height()`
+- [*] P1 `uv_rect(x, y, width, height)` -> x, y, w, h (sprite sheets)
+- [*] P1 `new_canvas_image(width, height, samples?)`: fixed-size render target
+- [*] P2 `new_screen_image(width_fraction?, height_fraction?, samples?)` and
+      `ScreenImage:image(ctx)`
+- [*] P1 `new_image_from_color(width, height, color?)` (size checked)
+- [*] P1 `new_image_from_bytes(bytes)` (encoded PNG etc. in a Lua string)
+- [ ] P2 `from_pixels`, `to_pixels(ctx)`, `encode(ctx, format, path)` (screenshots). Deferred:
+      niche until someone needs screenshots or pixel access.
+- [ ] Skip: `wgpu`, `format`, `samples` (maybe as read-only info)
+
+## 12. Mesh (`ctx.graphics`)
+
+- [*] P0 `new_circle`, `new_rectangle`
+- [*] P1 `new_ellipse`, `new_rounded_rectangle`, `new_line`, `new_polyline`, `new_polygon`
+- [*] P1 `bounding_box()`
+- [ ] P1 `MeshBuilder` userdata: chained shapes, then `build(ctx)`. Deferred: designed together
+      with the 3D mesh builders (`Mesh3dBuilder`) so both share one shape.
+- [ ] P2 `from_triangles`, `from_data` (raw vertices). Deferred with `MeshBuilder`.
+- [ ] P2 `new_path` (needs a lyon path-builder binding; probably skip)
+- [ ] P2 `Quad` drawable. Deferred with section 14.
+- [ ] Skip: `wgpu`, `vertex_count`, `index_count`, `polyline_with_vertex_builder`
+
+## 13. Text (`ctx.graphics`)
+
+- [*] P0 `new_text(string | { fragment })`
+- [*] P0 `set_scale(number)` (above 0), `set_font(name)`, `measure(ctx)` -> width, height
+- [*] P1 `add(fragment)`, `clear()`, `contents()`
+- [*] P1 fragments: a string or `{ text, font?, scale?, color? }` (unknown keys error)
+- [*] P1 `set_bounds(width, height)`, `set_wrap(bool)`, `set_layout(horizontal, vertical?)`
+      with `"Begin" | "Middle" | "End"`
+- [*] P1 `ctx.graphics:load_font(name, path)`
+- [ ] P2 `glyph_positions(ctx)`. Deferred: niche.
+
+## 14. InstanceArray (P2)
+
+Deferred until after PLAN Phase 1 step 8, which consolidates the 2D/3D instance internals.
+
+- [ ] `ctx.graphics:new_instance_array(image?)` / ordered variant
+- [ ] `push(param)`, `set(params)`, `update(index, param)`, `clear()`
+- [ ] `capacity()`, `resize(ctx, count)`, `image()`, `bounding_box(mesh)`
+- [ ] Skip: `set_sort_by`, `instances()`
+
+## 15. Shaders / Sampler / BlendMode (P2)
+
+Shaders are deferred until after PLAN Phase 1 step 8, and need the dynamic-uniform design.
+
+- [ ] `ShaderBuilder` from WGSL source or paths -> `Shader` userdata
+- [ ] Shader parameters: needs a design for dynamic uniforms (fixed layout or a Lua schema)
+- [~] `Sampler`: the `"Nearest"` / `"Linear"` presets are done (section 8); custom clamp and
+      wrap modes aren't. Deferred: add when someone needs repeating textures.
+- [*] `BlendMode` names (section 8)
+
+## 16. Audio (`ctx.audio`)
+
+- [*] P1 `new_source(path)`, `new_sound_data(path)`, `new_source_from_data(sound_data)`
+- [*] P1 `play(sound_data, volume?)`: fire-and-forget convenience
+- [*] P1 `play`, `play_later`, `play_detached` (consumes the source), `pause`, `resume`, `stop`
+- [*] P1 `is_playing`, `is_paused`, `is_stopped`, `is_repeating`
+- [*] P1 `volume` / `set_volume`, `set_repeat`, `set_pitch` (validated)
+- [*] P2 `set_fade_in(seconds)`, `set_start(seconds)`, `elapsed()`
+- [*] P2 `new_spatial_source(_from_data)` with `set_position(Vec3)`, `set_ears(Vec3, Vec3)`
+- [ ] P2 `set_query_interval(seconds)`. Deferred: niche.
+- [ ] P2 `SoundData` from bytes. Deferred: niche until sounds come from somewhere other than
+      the project's files.
+
+## 17. Filesystem (`ctx.fs`)
+
+- [*] P1 `read(path)` (bytes as a string), `write(path, contents)`, `append(path, contents)`;
+      writes create parent folders
+- [*] P1 `exists`, `is_file`, `is_dir`, `read_dir` (sorted; errors on a missing folder)
+- [*] P1 `create_dir`, `delete`, `delete_dir` (refuses `/`)
+- [*] Per-project save folder (`lez-<id>`); project files are searched first and are read-only
+- [ ] Skip, deliberately: streaming `File` handles, `mount` / `add_zip_file`, host paths
+      (`user_data_dir()` etc.), `read_config` / `write_config`, `print_all`, `log_all`
+
+## 18. Conf (`conf.luau`)
+
+- [*] P1 `id`, `window` (`title`, `icon`, `vsync`, `samples`, `srgb`), `mode` (same table as
+      `set_mode`), `backend`
+- [ ] Skip: `Has`/`HasMut` traits, custom context types, `event::run` generics
+
+## 19. Later phases (see PLAN.md)
+
+- [ ] 3D bindings behind lez's `3d` feature (Phase 0 item 11, after the Phase 1 consolidation)
+- [ ] `ctx.touch` and `touch_event(ctx, touch)` (Phase 2)
+- [ ] `ctx.motion` (Phase 3)
+- [ ] Window methods on embedded hosts return a Lua error (Phase 1, `SurfaceHost`)
+
+## 20. Skipped modules
+
+- `coroutine` module: Luau has its own coroutines
+- `vfs`: internal
+- Anything returning `wgpu::*` or `winit::window::Window`

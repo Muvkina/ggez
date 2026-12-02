@@ -18,7 +18,7 @@ function setup(ctx: Context)
     ctx.window:set_title("lez input_shapes")
     circle_mesh = ctx.graphics:new_circle("fill", 0, 0, 30, { r = 0.3, g = 0.8, b = 1 })
     local rectangle_bounds: Rect = { x = 0, y = 0, w = 120, h = 80 }
-    rectangle_mesh = ctx.graphics:new_rectangle("line", rectangle_bounds, { r = 1, g = 1, b = 1 })
+    rectangle_mesh = ctx.graphics:new_rectangle("line", rectangle_bounds, ggez.Color.WHITE)
     highlighted_rectangle_mesh = ctx.graphics:new_rectangle(4, rectangle_bounds, { r = 1, g = 0.2, b = 0.2 })
 end
 

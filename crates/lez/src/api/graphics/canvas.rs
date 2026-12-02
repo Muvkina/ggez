@@ -10,7 +10,7 @@ use mlua::{
 use super::{GraphicsApi, LImage, LScreenImage, drawable};
 use crate::api::context::ContextHandle;
 use crate::error::GameResultExt;
-use crate::values::LColor;
+use crate::values::{LColor, LRect, blend_mode, blend_mode_name, sampler};
 
 /// A ggez `Canvas`. It's an `Option` because `Canvas::finish` consumes the canvas, and
 /// Lua only ever lends us `&mut`, so `finish` takes it out and leaves `None`.
@@ -36,6 +36,53 @@ impl UserData for LCanvas {
                 drawable::draw(lua, canvas_userdata, drawable_value, param_value)
             },
         );
+
+        // "Nearest" keeps pixel art crisp when scaled; "Linear" smooths it.
+        methods.add_method_mut("set_sampler", |_lua, this, sampler_name: String| {
+            this.canvas_mut()?.set_sampler(sampler(&sampler_name)?);
+            Ok(())
+        });
+        methods.add_method_mut("set_default_sampler", |_lua, this, ()| {
+            this.canvas_mut()?.set_default_sampler();
+            Ok(())
+        });
+        methods.add_method_mut("set_blend_mode", |_lua, this, mode_name: String| {
+            this.canvas_mut()?.set_blend_mode(blend_mode(&mode_name)?);
+            Ok(())
+        });
+        methods.add_method_mut("blend_mode", |_lua, this, ()| {
+            Ok(blend_mode_name(this.canvas_mut()?.blend_mode()))
+        });
+        // Only pixels inside `rect` are drawn. ggez rejects empty rects and ones starting
+        // outside the canvas, and clamps the rest to the canvas size.
+        methods.add_method_mut("set_scissor_rect", |_lua, this, rect: LRect| {
+            this.canvas_mut()?.set_scissor_rect(rect.0).lua()
+        });
+        methods.add_method_mut("scissor_rect", |_lua, this, ()| {
+            Ok(LRect(this.canvas_mut()?.scissor_rect()))
+        });
+        methods.add_method_mut("set_default_scissor_rect", |_lua, this, ()| {
+            this.canvas_mut()?.set_default_scissor_rect();
+            Ok(())
+        });
+        // The area of the game world that fills the canvas, e.g. `{ x = 0, y = 0, w = 320,
+        // h = 180 }` for a fixed virtual resolution scaled to the window.
+        methods.add_method_mut("set_screen_coordinates", |_lua, this, rect: LRect| {
+            // A zero width or height would divide by zero in the projection matrix.
+            if rect.0.w == 0.0 || rect.0.h == 0.0 || !rect.0.w.is_finite() || !rect.0.h.is_finite()
+            {
+                return Err(LuaError::runtime(format!(
+                    "screen coordinates need a non-zero, finite width and height (got {}x{})",
+                    rect.0.w, rect.0.h
+                )));
+            }
+            this.canvas_mut()?.set_screen_coordinates(rect.0);
+            Ok(())
+        });
+        // `nil` unless `set_screen_coordinates` was used.
+        methods.add_method_mut("screen_coordinates", |_lua, this, ()| {
+            Ok(this.canvas_mut()?.screen_coordinates().map(LRect))
+        });
 
         methods.add_method_mut("finish", |_lua, this, ctx_handle: ContextHandle| {
             let canvas = this
