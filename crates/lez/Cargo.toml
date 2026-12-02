@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 
+[features]
+# 3D bindings (PLAN Phase 0 item 11); enables ggez's 3D API.
+3d = ["ggez/3d"]
+
 [dependencies]
 mlua.workspace = true
 ggez = { path = "../ggez" }

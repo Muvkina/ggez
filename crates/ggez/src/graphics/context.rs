@@ -546,6 +546,12 @@ impl GraphicsContext {
         Ok(())
     }
 
+    /// Returns the current window mode: the one from `Conf`, as changed by `set_mode` and the
+    /// other window setters since.
+    pub fn window_mode(&self) -> &WindowMode {
+        &self.window_mode
+    }
+
     /// Sets the window to fullscreen or back.
     pub fn set_fullscreen(&mut self, fullscreen: conf::FullscreenType) -> GameResult {
         let window_mode = self.window_mode.fullscreen_type(fullscreen);

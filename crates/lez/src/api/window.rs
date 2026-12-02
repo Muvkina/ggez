@@ -1,24 +1,23 @@
 //! `ctx.window`: the game window.
 
-use ggez::{Context, GameError, GameResult, conf::WindowMode, glam::Vec2, winit};
-use mlua::{FromLua, Table, UserData, UserDataFields, UserDataMethods, Value};
-
-use crate::{
-    error::{GameResultExt, game_err},
-    values::{LFullscreenType, LVec2, LWindowMode},
-};
+use ggez::Context;
+use ggez::winit::dpi::PhysicalPosition;
+use mlua::{Table, UserData, UserDataFields, UserDataMethods};
 
 use super::context::{ContextHandle, add_namespace};
+use crate::error::GameResultExt;
+use crate::values::{LFullscreenType, merge_window_mode};
 
-/// The `ctx.window` namespace.
+/// The `ctx.window` namespace. Sizes and positions are in physical pixels.
 pub(crate) struct WindowApi(ContextHandle);
 
 impl UserData for WindowApi {
     fn add_methods<Methods: UserDataMethods<Self>>(methods: &mut Methods) {
-        // Size of the drawable area in physical pixels: `local width, height = ...`.
+        // Size of the drawable area: `local width, height = ...`.
         methods.add_method("drawable_size", |_lua, this, ()| {
             this.0.with(|ctx| ctx.gfx.drawable_size())
         });
+        // Size of the whole window, including borders and title bar.
         methods.add_method("size", |_lua, this, ()| this.0.with(|ctx| ctx.gfx.size()));
         methods.add_method("set_title", |_lua, this, title: String| {
             this.0.with(|ctx| ctx.gfx.set_window_title(&title))
@@ -36,52 +35,54 @@ impl UserData for WindowApi {
                     .lua()
             },
         );
-        methods.add_method("set_drawable_size", |_lua, this, size: LVec2| {
-            this.0
-                .with_mut(|ctx| ctx.gfx.set_drawable_size(size.0.x, size.0.y))?
-                .lua()
-        });
+        methods.add_method(
+            "set_drawable_size",
+            |_lua, this, (width, height): (f32, f32)| {
+                this.0
+                    .with_mut(|ctx| ctx.gfx.set_drawable_size(width, height))?
+                    .lua()
+            },
+        );
+        // Paths are inside the resource filesystem, e.g. "/icon.png".
         methods.add_method("set_icon", |_lua, this, path: String| {
             this.0
                 .with_mut(|ctx| ctx.gfx.set_window_icon(&ctx.fs, path))?
                 .lua()
         });
-        methods.add_method("set_mode", |lua, this, mode: Value| {
-            this.0
-                .with_mut(|ctx| {
-                    ctx.gfx
-                        .set_mode(LWindowMode::from_lua(mode, lua).map_err(game_err)?.0)
-                })?
-                .lua()
+        // A partial `WindowMode` table: only the fields given change.
+        methods.add_method("set_mode", |_lua, this, mode_table: Table| {
+            this.0.with_mut(|ctx| {
+                let window_mode = merge_window_mode(&mode_table, *ctx.gfx.window_mode())?;
+                ctx.gfx.set_mode(window_mode).lua()
+            })?
         });
-        methods.add_method("set_position", |_lua, this, size: LVec2| {
-            this.0
-                .with_mut(|ctx| {
-                    ctx.gfx
-                        .set_window_position(winit::dpi::LogicalPosition::new(size.0.x, size.0.y))
-                })?
-                .lua()
-        });
+        // Position of the window's outer frame: `local x, y = ...`.
         methods.add_method("position", |_lua, this, ()| {
+            let position = this.0.with(|ctx| ctx.gfx.window_position())?.lua()?;
+            Ok((position.x, position.y))
+        });
+        // Physical pixels, matching `position()`, so `set_position(window:position())` is a no-op.
+        methods.add_method("set_position", |_lua, this, (x, y): (i32, i32)| {
             this.0
-                .with(|ctx| {
-                    if let Ok(position) = ctx.gfx.window_position() {
-                        let result: GameResult<[i32; 2]> = Ok([position.x, position.y]);
-                        return result;
-                    } else {
-                        return Err(GameError::WindowError(
-                            "Couldnt get window position".to_string(),
-                        ));
-                    }
-                })?
+                .with(|ctx| ctx.gfx.set_window_position(PhysicalPosition::new(x, y)))?
                 .lua()
         });
+        // The current monitor's video modes as `{ { width = ..., height = ... }, ... }`.
         methods.add_method("supported_resolutions", |lua, this, ()| {
-            this.0.with(|ctx| {
-                lua.create_sequence_from(
-                    ctx.gfx.supported_resolutions().map(|x| [x.width, x.height]),
-                )
-            })
+            let resolutions: Vec<(u32, u32)> = this.0.with(|ctx| {
+                ctx.gfx
+                    .supported_resolutions()
+                    .map(|resolution| (resolution.width, resolution.height))
+                    .collect()
+            })?;
+            let resolution_tables = lua.create_table()?;
+            for (width, height) in resolutions {
+                let resolution_table = lua.create_table()?;
+                resolution_table.set("width", width)?;
+                resolution_table.set("height", height)?;
+                resolution_tables.push(resolution_table)?;
+            }
+            Ok(resolution_tables)
         });
     }
 }

@@ -91,6 +91,70 @@ export type DrawParam = {
 
 export type MouseButtonName = "Left" | "Right" | "Middle" | "Back" | "Forward"
 
+-- Mouse cursor shapes: winit CursorIcon variant names.
+export type CursorName =
+      "Default"
+    | "ContextMenu"
+    | "Help"
+    | "Pointer"
+    | "Progress"
+    | "Wait"
+    | "Cell"
+    | "Crosshair"
+    | "Text"
+    | "VerticalText"
+    | "Alias"
+    | "Copy"
+    | "Move"
+    | "NoDrop"
+    | "NotAllowed"
+    | "Grab"
+    | "Grabbing"
+    | "EResize"
+    | "NResize"
+    | "NeResize"
+    | "NwResize"
+    | "SResize"
+    | "SeResize"
+    | "SwResize"
+    | "WResize"
+    | "EwResize"
+    | "NsResize"
+    | "NeswResize"
+    | "NwseResize"
+    | "ColResize"
+    | "RowResize"
+    | "AllScroll"
+    | "ZoomIn"
+    | "ZoomOut"
+    | "DndAsk"
+    | "AllResize"
+
+-- "True" is exclusive fullscreen at the window's size; "Desktop" is borderless fullscreen.
+export type FullscreenType = "Windowed" | "True" | "Desktop"
+
+-- Fields for ctx.window:set_mode. Only the fields given change; sizes are physical pixels.
+export type WindowMode = {
+    width: number?,
+    height: number?,
+    maximized: boolean?,
+    fullscreen_type: FullscreenType?,
+    borderless: boolean?,
+    transparent: boolean?,
+    min_width: number?,
+    min_height: number?,
+    -- 0 means no maximum.
+    max_width: number?,
+    max_height: number?,
+    resizable: boolean?,
+    visible: boolean?,
+    resize_on_scale_factor_change: boolean?,
+    -- Overrides width/height with a size in logical (scale-independent) pixels.
+    logical_size: Vec2?,
+}
+
+export type Resolution = { width: number, height: number }
+
 -- Physical key names: winit 0.30 KeyCode variant names.
 export type KeyName =
       "Backquote"
@@ -345,13 +409,33 @@ declare extern type Mouse with
     function is_down(self, button: MouseButtonName): boolean
     function is_just_pressed(self, button: MouseButtonName): boolean
     function is_just_released(self, button: MouseButtonName): boolean
+    function set_visible(self, visible: boolean): ()
+    -- Keeps the cursor inside the window.
+    function set_grabbed(self, grabbed: boolean): ()
+    function set_cursor(self, cursor: CursorName): ()
+    -- Moves the cursor, in window coordinates.
+    function set_position(self, x: number, y: number): ()
 end
 
--- ctx.window
+-- ctx.window. Sizes and positions are in physical pixels.
 declare extern type Window with
-    -- Size of the drawable area in physical pixels. Returns width, height.
+    -- Size of the drawable area. Returns width, height.
     function drawable_size(self): (number, number)
+    -- Size of the whole window, including borders and title bar. Returns width, height.
+    function size(self): (number, number)
+    function set_drawable_size(self, width: number, height: number): ()
+    -- Position of the window's outer frame. Returns x, y.
+    function position(self): (number, number)
+    function set_position(self, x: number, y: number): ()
     function set_title(self, title: string): ()
+    -- Path inside the resource filesystem, e.g. "/icon.png".
+    function set_icon(self, path: string): ()
+    function set_resizable(self, resizable: boolean): ()
+    function set_fullscreen(self, fullscreen: FullscreenType): ()
+    -- Changes only the fields given, e.g. set_mode({ borderless = true }).
+    function set_mode(self, mode: WindowMode): ()
+    -- The current monitor's video modes.
+    function supported_resolutions(self): { Resolution }
 end
 
 -- The file contents of a sound, loaded once. One SoundData can feed many sources.
