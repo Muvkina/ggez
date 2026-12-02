@@ -24,3 +24,15 @@ impl<T> GameResultExt<T> for GameResult<T> {
         self.map_err(lua_err)
     }
 }
+
+/// Human-readable text for a `GameError`, for printing to the terminal.
+///
+/// Lua errors arrive as `GameError::CustomError` holding Luau's message and stack traceback.
+/// This returns that text unchanged, so the traceback prints over multiple lines instead of
+/// the single escaped line that `{:?}` produces.
+pub fn describe_error(game_error: &GameError) -> String {
+    match game_error {
+        GameError::CustomError(message) => message.clone(),
+        other_error => other_error.to_string(),
+    }
+}

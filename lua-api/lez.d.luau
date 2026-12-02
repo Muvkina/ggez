@@ -19,16 +19,37 @@
 -- (The definitionFiles format has changed between luau-lsp versions; check the
 -- extension's README if the array form is rejected.)
 --
--- Hooks are global functions defined by the game script. luau-lsp can't infer their
--- parameter types, so annotate them to get completion:
+-- Hooks are global functions defined by the game script; all are optional. luau-lsp can't
+-- infer their parameter types, so copy the annotated signatures below to get completion.
 --
---   function setup(ctx: Context) end
+--   function setup(ctx: Context) end                      -- once, after the script loads
 --   function update(ctx: Context) end
 --   function draw(ctx: Context) end
+--
+--   -- key_name is nil for keys winit can't identify. Escape does NOT quit automatically;
+--   -- call ctx:request_quit() yourself if you want that.
 --   function key_down_event(ctx: Context, key_name: KeyName?, repeated: boolean) end
 --   function key_up_event(ctx: Context, key_name: KeyName?) end
---   function mouse_button_down_event(ctx: Context, button: MouseButtonName, x: number, y: number) end
---   function mouse_button_up_event(ctx: Context, button: MouseButtonName, x: number, y: number) end
+--   -- Printable text typed by a key press (layout- and shift-aware); for text fields.
+--   -- Control keys (Enter, Backspace, Tab, ...) come only through key events.
+--   function text_input_event(ctx: Context, text: string) end
+--
+--   -- button is nil for numbered extra mouse buttons. Touches also arrive as left-button
+--   -- mouse events for now.
+--   function mouse_button_down_event(ctx: Context, button: MouseButtonName?, x: number, y: number) end
+--   function mouse_button_up_event(ctx: Context, button: MouseButtonName?, x: number, y: number) end
+--   function mouse_motion_event(ctx: Context, x: number, y: number, delta_x: number, delta_y: number) end
+--   -- Raw device movement, e.g. for mouse-look with a grabbed cursor.
+--   function raw_mouse_motion_event(ctx: Context, delta_x: number, delta_y: number) end
+--   function mouse_wheel_event(ctx: Context, x: number, y: number) end
+--   function mouse_enter_or_leave(ctx: Context, entered: boolean) end
+--
+--   function resize_event(ctx: Context, width: number, height: number) end
+--   function focus_event(ctx: Context, gained: boolean) end
+--   -- Return true to cancel quitting (e.g. to ask "save first?"); nil or false quits.
+--   function quit_event(ctx: Context): boolean? end
+--
+-- An error in a hook prints the Lua message and stack traceback, then ends the game.
 
 --------------------------------------------------------------------------------
 -- Value types (passed as plain Lua tables / strings / numbers)
