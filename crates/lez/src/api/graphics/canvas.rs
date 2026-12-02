@@ -1,10 +1,10 @@
-//! `LCanvas`: a frame canvas that scripts draw onto and then `finish`.
+//! `LCanvas` and `ctx.graphics:new_canvas(clear_color?)`.
 
-use ggez::Context;
 use ggez::graphics::Canvas;
 use mlua::{AnyUserData, Error as LuaError, Result as LuaResult, UserData, UserDataMethods, Value};
 
-use super::drawable;
+use super::{GraphicsApi, drawable};
+use crate::api::context::ContextHandle;
 use crate::error::GameResultExt;
 use crate::values::LColor;
 
@@ -33,24 +33,27 @@ impl UserData for LCanvas {
             },
         );
 
-        methods.add_method_mut("finish", |_lua, this, ctx_userdata: AnyUserData| {
+        methods.add_method_mut("finish", |_lua, this, ctx_handle: ContextHandle| {
             let canvas = this
                 .0
                 .take()
                 .ok_or_else(|| LuaError::runtime("canvas already finished"))?;
-            // ctx is ref-scoped userdata, so only the *_scoped borrows work on it; a plain
-            // `borrow_mut` returns a type mismatch.
-            ctx_userdata
-                .borrow_mut_scoped::<Context, _>(|ctx| canvas.finish(ctx))?
-                .lua()
+            ctx_handle.with_mut(|ctx| canvas.finish(ctx))?.lua()
         });
     }
 }
 
-/// Adds `ctx:new_canvas(clear_color?)`.
-pub(super) fn add_context_methods(methods: &mut impl UserDataMethods<Context>) {
-    methods.add_method("new_canvas", |_lua, ctx, clear_color: Option<LColor>| {
-        let clear_color = clear_color.map(|color| color.0);
-        Ok(LCanvas(Some(Canvas::from_frame(ctx, clear_color))))
-    });
+/// Adds `ctx.graphics:new_canvas(clear_color?)`: a canvas drawing to the window, cleared to
+/// `clear_color` first (or not cleared when it's `nil`).
+pub(super) fn add_graphics_methods(methods: &mut impl UserDataMethods<GraphicsApi>) {
+    methods.add_method(
+        "new_canvas",
+        |_lua, graphics, clear_color: Option<LColor>| {
+            let clear_color = clear_color.map(|color| color.0);
+            let canvas = graphics
+                .0
+                .with(|ctx| Canvas::from_frame(ctx, clear_color))?;
+            Ok(LCanvas(Some(canvas)))
+        },
+    );
 }

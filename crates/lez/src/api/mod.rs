@@ -1,7 +1,8 @@
 //! Everything Lua scripts can see, grouped by feature.
 //!
-//! Each feature module owns its userdata types, its `ctx:` methods and its constructors, so
-//! adding a feature means adding one module and one line in `context.rs`.
+//! Each feature module owns its userdata types, its ctx namespace (e.g. `ctx.mouse`, added
+//! with `add_context_fields`) and its constructors, so adding a feature means adding one
+//! module and one line in `context.rs`.
 
 mod context;
 mod globals;

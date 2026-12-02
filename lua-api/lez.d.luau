@@ -291,42 +291,62 @@ end
 declare extern type Mesh with
 end
 
-declare extern type Context with
-    -- Time
+-- ctx.time
+declare extern type Time with
+    -- Seconds since the previous frame.
     function delta(self): number
     function fps(self): number
-    -- For fixed timesteps: `while ctx:check_update_time(60) do ... end`
+    -- For fixed timesteps: `while ctx.time:check_update_time(60) do ... end`
     function check_update_time(self, target_fps: number): boolean
+end
 
-    -- Keyboard (physical keys)
-    function is_key_down(self, key_name: KeyName): boolean
-    function is_key_just_pressed(self, key_name: KeyName): boolean
-    function is_key_just_released(self, key_name: KeyName): boolean
+-- ctx.keyboard: physical keys, named by winit KeyCode (layout-independent).
+declare extern type Keyboard with
+    function is_down(self, key_name: KeyName): boolean
+    function is_just_pressed(self, key_name: KeyName): boolean
+    function is_just_released(self, key_name: KeyName): boolean
+end
 
-    -- Mouse
+-- ctx.mouse
+declare extern type Mouse with
     -- Returns x, y.
-    function mouse_position(self): (number, number)
-    function is_mouse_button_down(self, button: MouseButtonName): boolean
-    function is_mouse_button_just_pressed(self, button: MouseButtonName): boolean
-    function is_mouse_button_just_released(self, button: MouseButtonName): boolean
+    function position(self): (number, number)
+    function is_down(self, button: MouseButtonName): boolean
+    function is_just_pressed(self, button: MouseButtonName): boolean
+    function is_just_released(self, button: MouseButtonName): boolean
+end
 
-    -- Window
-    -- Returns width, height.
+-- ctx.window
+declare extern type Window with
+    -- Size of the drawable area in physical pixels. Returns width, height.
     function drawable_size(self): (number, number)
-    function set_window_title(self, title: string): ()
+    function set_title(self, title: string): ()
+end
 
-    -- Lifecycle
-    function request_quit(self): ()
-
-    -- Constructors
+-- ctx.graphics: constructors for graphics objects.
+declare extern type Graphics with
     -- Paths are inside the ggez resource filesystem, e.g. "/player.png".
     function new_image(self, path: string): Image
     -- A canvas drawing to the window, cleared to clear_color (or not cleared if nil).
     -- Must be finished with canvas:finish(ctx) within the same draw.
     function new_canvas(self, clear_color: Color?): Canvas
+    -- tolerance (default 0.1): max distance from the true circle; smaller is smoother.
     function new_circle(self, mode: DrawMode, x: number, y: number, radius: number, color: Color, tolerance: number?): Mesh
     function new_rectangle(self, mode: DrawMode, bounds: Rect, color: Color): Mesh
     function new_text(self, contents: string): Text
+end
+
+-- The ctx passed to every hook. Only valid during that hook call: storing ctx (or one of
+-- its namespaces, e.g. ctx.mouse) and using it later raises an error.
+declare extern type Context with
+    time: Time
+    keyboard: Keyboard
+    mouse: Mouse
+    window: Window
+    graphics: Graphics
+
+    -- Ends the game at the start of the next frame.
+    function request_quit(self): ()
 end
 
 declare extern type Text with

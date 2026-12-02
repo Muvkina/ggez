@@ -46,3 +46,34 @@ impl IntoLua for LRect {
         Ok(Value::Table(table))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vec2_from_table_with_defaults() {
+        let lua = Lua::new();
+        let vector = lua.load("return { x = 3 }").eval::<LVec2>().unwrap().0;
+        assert_eq!(vector, Vec2::new(3.0, 0.0));
+    }
+
+    #[test]
+    fn vec2_rejects_non_tables() {
+        let lua = Lua::new();
+        assert!(lua.load("return 5").eval::<LVec2>().is_err());
+    }
+
+    #[test]
+    fn rect_round_trips_through_lua() {
+        let lua = Lua::new();
+        let rect = lua
+            .load("return { x = 1, y = 2, w = 3, h = 4 }")
+            .eval::<LRect>()
+            .unwrap()
+            .0;
+        assert_eq!(rect, Rect::new(1.0, 2.0, 3.0, 4.0));
+        let table_value = LRect(rect).into_lua(&lua).unwrap();
+        assert_eq!(LRect::from_lua(table_value, &lua).unwrap().0, rect);
+    }
+}

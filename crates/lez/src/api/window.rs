@@ -1,17 +1,26 @@
-//! Window and lifecycle: `ctx:drawable_size()`, `ctx:set_window_title()`, `ctx:request_quit()`.
+//! `ctx.window`: the game window.
 
 use ggez::Context;
-use mlua::UserDataMethods;
+use mlua::{UserData, UserDataFields, UserDataMethods};
 
-/// Adds the window and lifecycle methods to `ctx`.
-pub(crate) fn add_context_methods(methods: &mut impl UserDataMethods<Context>) {
-    methods.add_method("drawable_size", |_lua, ctx, ()| Ok(ctx.gfx.drawable_size()));
-    methods.add_method("set_window_title", |_lua, ctx, title: String| {
-        ctx.gfx.set_window_title(&title);
-        Ok(())
-    });
-    methods.add_method_mut("request_quit", |_lua, ctx, ()| {
-        ctx.request_quit();
-        Ok(())
-    });
+use super::context::{ContextHandle, add_namespace};
+
+/// The `ctx.window` namespace.
+pub(crate) struct WindowApi(ContextHandle);
+
+impl UserData for WindowApi {
+    fn add_methods<Methods: UserDataMethods<Self>>(methods: &mut Methods) {
+        // Size of the drawable area in physical pixels: `local width, height = ...`.
+        methods.add_method("drawable_size", |_lua, this, ()| {
+            this.0.with(|ctx| ctx.gfx.drawable_size())
+        });
+        methods.add_method("set_title", |_lua, this, title: String| {
+            this.0.with(|ctx| ctx.gfx.set_window_title(&title))
+        });
+    }
+}
+
+/// Adds the `ctx.window` field.
+pub(crate) fn add_context_fields(fields: &mut impl UserDataFields<Context>) {
+    add_namespace(fields, "window", WindowApi);
 }

@@ -75,3 +75,92 @@ impl FromLua for LDrawMode {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ggez::graphics::{Color, Rect, Transform};
+
+    fn draw_param_from_script(lua: &Lua, script: &str) -> LuaResult<DrawParam> {
+        lua.load(script).eval::<LDrawParam>().map(|param| param.0)
+    }
+
+    /// The `DrawParam` fields these tests care about, read back from its transform.
+    fn dest_scale_rotation(param: &DrawParam) -> (Vec2, Vec2, f32) {
+        match param.transform {
+            Transform::Values {
+                dest,
+                scale,
+                rotation,
+                ..
+            } => (dest.into(), scale.into(), rotation),
+            Transform::Matrix(_) => panic!("expected Transform::Values"),
+        }
+    }
+
+    #[test]
+    fn nil_is_the_default_param() {
+        let lua = Lua::new();
+        let param = draw_param_from_script(&lua, "return nil").unwrap();
+        assert_eq!(
+            dest_scale_rotation(&param),
+            dest_scale_rotation(&DrawParam::new())
+        );
+    }
+
+    #[test]
+    fn x_and_y_set_the_destination() {
+        let lua = Lua::new();
+        let param = draw_param_from_script(&lua, "return { x = 10, y = 20 }").unwrap();
+        assert_eq!(dest_scale_rotation(&param).0, Vec2::new(10.0, 20.0));
+    }
+
+    #[test]
+    fn dest_table_sets_the_destination() {
+        let lua = Lua::new();
+        let param = draw_param_from_script(&lua, "return { dest = { x = 5, y = 6 } }").unwrap();
+        assert_eq!(dest_scale_rotation(&param).0, Vec2::new(5.0, 6.0));
+    }
+
+    #[test]
+    fn scale_accepts_a_number_or_a_vec2() {
+        let lua = Lua::new();
+        let uniform = draw_param_from_script(&lua, "return { scale = 2 }").unwrap();
+        assert_eq!(dest_scale_rotation(&uniform).1, Vec2::new(2.0, 2.0));
+        let per_axis = draw_param_from_script(&lua, "return { scale = { x = 2, y = 3 } }").unwrap();
+        assert_eq!(dest_scale_rotation(&per_axis).1, Vec2::new(2.0, 3.0));
+    }
+
+    #[test]
+    fn rotation_color_src_and_z() {
+        let lua = Lua::new();
+        let param = draw_param_from_script(
+            &lua,
+            "return { rotation = 1.5, color = { r = 1, g = 0, b = 0 }, \
+             src = { x = 0, y = 0, w = 0.5, h = 0.5 }, z = 3 }",
+        )
+        .unwrap();
+        assert_eq!(dest_scale_rotation(&param).2, 1.5);
+        assert_eq!(param.color, Color::new(1.0, 0.0, 0.0, 1.0));
+        assert_eq!(param.src, Rect::new(0.0, 0.0, 0.5, 0.5));
+        assert_eq!(param.z, 3);
+    }
+
+    #[test]
+    fn non_table_params_are_errors() {
+        let lua = Lua::new();
+        assert!(draw_param_from_script(&lua, "return 'big'").is_err());
+    }
+
+    #[test]
+    fn draw_modes() {
+        let lua = Lua::new();
+        let fill = lua.load("return 'fill'").eval::<LDrawMode>().unwrap().0;
+        assert!(matches!(fill, DrawMode::Fill(_)));
+        let line = lua.load("return 'line'").eval::<LDrawMode>().unwrap().0;
+        assert!(matches!(line, DrawMode::Stroke(options) if options.line_width == 1.0));
+        let stroke = lua.load("return 3").eval::<LDrawMode>().unwrap().0;
+        assert!(matches!(stroke, DrawMode::Stroke(options) if options.line_width == 3.0));
+        assert!(lua.load("return 'outline'").eval::<LDrawMode>().is_err());
+    }
+}

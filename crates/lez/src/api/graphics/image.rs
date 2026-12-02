@@ -1,9 +1,9 @@
-//! `LImage` and `ctx:new_image(path)`.
+//! `LImage` and `ctx.graphics:new_image(path)`.
 
-use ggez::Context;
 use ggez::graphics::Image;
 use mlua::{UserData, UserDataMethods};
 
+use super::GraphicsApi;
 use crate::error::GameResultExt;
 
 /// A ggez `Image`. Cloning is cheap: clones share the same GPU texture.
@@ -24,9 +24,14 @@ impl UserData for LImage {
     }
 }
 
-/// Adds `ctx:new_image(path)`. Paths are inside the resource filesystem, e.g. `"/player.png"`.
-pub(super) fn add_context_methods(methods: &mut impl UserDataMethods<Context>) {
-    methods.add_method("new_image", |_lua, ctx, path: String| {
-        Image::from_path(ctx, path).map(LImage).lua()
+/// Adds `ctx.graphics:new_image(path)`. Paths are inside the resource filesystem, e.g.
+/// `"/player.png"`.
+pub(super) fn add_graphics_methods(methods: &mut impl UserDataMethods<GraphicsApi>) {
+    methods.add_method("new_image", |_lua, graphics, path: String| {
+        graphics
+            .0
+            .with(|ctx| Image::from_path(ctx, path))?
+            .lua()
+            .map(LImage)
     });
 }

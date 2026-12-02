@@ -48,3 +48,61 @@ pub fn parse_hex_color(text: &str) -> LuaResult<Color> {
         _ => Err(LuaError::runtime(format!("bad hex color '{text}'"))),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn color_from_script(lua: &Lua, script: &str) -> LuaResult<Color> {
+        lua.load(script).eval::<LColor>().map(|color| color.0)
+    }
+
+    #[test]
+    fn table_with_all_components() {
+        let lua = Lua::new();
+        let color = color_from_script(&lua, "return { r = 1, g = 0.5, b = 0, a = 0.25 }").unwrap();
+        assert_eq!((color.r, color.g, color.b, color.a), (1.0, 0.5, 0.0, 0.25));
+    }
+
+    #[test]
+    fn alpha_defaults_to_one_and_missing_channels_to_zero() {
+        let lua = Lua::new();
+        let color = color_from_script(&lua, "return { r = 1 }").unwrap();
+        assert_eq!((color.r, color.g, color.b, color.a), (1.0, 0.0, 0.0, 1.0));
+    }
+
+    #[test]
+    fn strings_and_numbers_are_rejected() {
+        let lua = Lua::new();
+        assert!(color_from_script(&lua, "return '#ff0000'").is_err());
+        assert!(color_from_script(&lua, "return 42").is_err());
+    }
+
+    #[test]
+    fn round_trips_through_lua() {
+        let lua = Lua::new();
+        let original = LColor(Color::new(0.25, 0.5, 0.75, 1.0));
+        let table_value = original.into_lua(&lua).unwrap();
+        let round_tripped = LColor::from_lua(table_value, &lua).unwrap().0;
+        assert_eq!(round_tripped, Color::new(0.25, 0.5, 0.75, 1.0));
+    }
+
+    #[test]
+    fn hex_colors_with_and_without_alpha() {
+        assert_eq!(
+            parse_hex_color("#ff0000").unwrap(),
+            Color::from_rgb(255, 0, 0)
+        );
+        assert_eq!(
+            parse_hex_color("00ff0080").unwrap(),
+            Color::from_rgba(0, 255, 0, 128)
+        );
+    }
+
+    #[test]
+    fn invalid_hex_colors_are_errors() {
+        assert!(parse_hex_color("#fff").is_err());
+        assert!(parse_hex_color("#gg0000").is_err());
+        assert!(parse_hex_color("").is_err());
+    }
+}
