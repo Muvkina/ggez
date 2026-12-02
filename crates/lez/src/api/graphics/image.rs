@@ -1,10 +1,15 @@
-//! `LImage` and `ctx.graphics:new_image(path)`.
+//! `LImage`, `LScreenImage` and their constructors: `ctx.graphics:new_image(path)`,
+//! `new_canvas_image(...)` and `new_screen_image(...)`.
 
-use ggez::graphics::Image;
-use mlua::{UserData, UserDataMethods};
+use ggez::graphics::{Image, ScreenImage};
+use mlua::{Error as LuaError, Result as LuaResult, UserData, UserDataMethods};
 
 use super::GraphicsApi;
+use crate::api::context::ContextHandle;
 use crate::error::GameResultExt;
+
+/// MSAA sample counts every wgpu backend supports (WebGPU only allows these two).
+const SUPPORTED_SAMPLE_COUNTS: [u32; 2] = [1, 4];
 
 /// A ggez `Image`. Cloning is cheap: clones share the same GPU texture.
 #[derive(Clone)]
@@ -24,9 +29,40 @@ impl UserData for LImage {
     }
 }
 
-/// Adds `ctx.graphics:new_image(path)`. Paths are inside the resource filesystem, e.g.
-/// `"/player.png"`.
+/// A ggez `ScreenImage`: an image sized as a fraction of the window, recreated automatically
+/// when the window is resized.
+pub struct LScreenImage(pub ScreenImage);
+
+impl UserData for LScreenImage {
+    fn add_methods<Methods: UserDataMethods<Self>>(methods: &mut Methods) {
+        // The current underlying image (recreated first if the window size changed).
+        methods.add_method_mut("image", |_lua, this, ctx_handle: ContextHandle| {
+            ctx_handle.with(|ctx| LImage(this.0.image(ctx)))
+        });
+    }
+}
+
+/// Checks an MSAA sample count before it reaches wgpu.
+///
+/// wgpu reports invalid texture parameters as a validation error that panics the whole app,
+/// so bad values from a script must become a normal Lua error here instead.
+///
+/// # Errors
+///
+/// Returns a Lua runtime error unless `samples` is 1 or 4.
+pub(super) fn check_sample_count(samples: u32) -> LuaResult<u32> {
+    if SUPPORTED_SAMPLE_COUNTS.contains(&samples) {
+        Ok(samples)
+    } else {
+        Err(LuaError::runtime(format!(
+            "samples must be 1 or 4 (got {samples})"
+        )))
+    }
+}
+
+/// Adds the image constructors to `ctx.graphics`.
 pub(super) fn add_graphics_methods(methods: &mut impl UserDataMethods<GraphicsApi>) {
+    // `new_image(path)`: paths are inside the resource filesystem, e.g. `"/player.png"`.
     methods.add_method("new_image", |_lua, graphics, path: String| {
         graphics
             .0
@@ -34,4 +70,57 @@ pub(super) fn add_graphics_methods(methods: &mut impl UserDataMethods<GraphicsAp
             .lua()
             .map(LImage)
     });
+
+    // `new_canvas_image(width, height, samples?)`: a fixed-size render target in the window's
+    // surface format. Draw into it with `new_image_canvas`, then draw it like any image.
+    methods.add_method(
+        "new_canvas_image",
+        |_lua, graphics, (width, height, samples): (u32, u32, Option<u32>)| {
+            if width == 0 || height == 0 {
+                return Err(LuaError::runtime(format!(
+                    "canvas image size must be at least 1x1 (got {width}x{height})"
+                )));
+            }
+            let samples = check_sample_count(samples.unwrap_or(1))?;
+            graphics
+                .0
+                .with(|ctx| LImage(Image::new_canvas_image(ctx, width, height, samples)))
+        },
+    );
+
+    // `new_screen_image(width_fraction?, height_fraction?, samples?)`: fractions of the window
+    // size, both defaulting to 1.0 (the full window).
+    methods.add_method(
+        "new_screen_image",
+        |_lua,
+         graphics,
+         (width_fraction, height_fraction, samples): (Option<f32>, Option<f32>, Option<u32>)| {
+            let width_fraction = width_fraction.unwrap_or(1.0);
+            let height_fraction = height_fraction.unwrap_or(1.0);
+            // `!(x > 0.0)` also rejects NaN, which `x <= 0.0` would let through.
+            if !(width_fraction > 0.0 && height_fraction > 0.0) {
+                return Err(LuaError::runtime(format!(
+                    "screen image fractions must be above 0 (got {width_fraction}, {height_fraction})"
+                )));
+            }
+            let samples = check_sample_count(samples.unwrap_or(1))?;
+            graphics.0.with(|ctx| {
+                LScreenImage(ScreenImage::new(ctx, width_fraction, height_fraction, samples))
+            })
+        },
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_one_and_four_samples_are_accepted() {
+        assert_eq!(check_sample_count(1).unwrap(), 1);
+        assert_eq!(check_sample_count(4).unwrap(), 4);
+        for unsupported_samples in [0, 2, 3, 8, 16] {
+            assert!(check_sample_count(unsupported_samples).is_err());
+        }
+    }
 }

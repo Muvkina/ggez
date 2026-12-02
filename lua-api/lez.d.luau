@@ -287,6 +287,13 @@ declare extern type Image with
     function uv_rect(self, x: number, y: number, width: number, height: number): (number, number, number, number)
 end
 
+-- An image sized as a fraction of the window, recreated automatically when the window is
+-- resized. Draw into it with ctx.graphics:new_screen_image_canvas.
+declare extern type ScreenImage with
+    -- The current underlying image, e.g. to draw what was rendered into it.
+    function image(self, ctx: Context): Image
+end
+
 -- Geometry stored on the GPU. Create once and reuse.
 declare extern type Mesh with
 end
@@ -325,14 +332,37 @@ end
 
 -- ctx.graphics: constructors for graphics objects.
 declare extern type Graphics with
+    -- Images
     -- Paths are inside the ggez resource filesystem, e.g. "/player.png".
     function new_image(self, path: string): Image
-    -- A canvas drawing to the window, cleared to clear_color (or not cleared if nil).
-    -- Must be finished with canvas:finish(ctx) within the same draw.
+    -- A fixed-size render target. samples is 1 (default) or 4 (MSAA).
+    function new_canvas_image(self, width: number, height: number, samples: number?): Image
+    -- A render target sized as a fraction of the window (both default 1.0). samples is 1 or 4.
+    function new_screen_image(self, width_fraction: number?, height_fraction: number?, samples: number?): ScreenImage
+
+    -- Canvases. Each is cleared to clear_color first (or not cleared if nil), and must be
+    -- finished with canvas:finish(ctx) within the same hook.
+    -- Draws to the window.
     function new_canvas(self, clear_color: Color?): Canvas
-    -- tolerance (default 0.1): max distance from the true circle; smaller is smoother.
+    -- Draws into an image from new_canvas_image.
+    function new_image_canvas(self, image: Image, clear_color: Color?): Canvas
+    function new_screen_image_canvas(self, screen_image: ScreenImage, clear_color: Color?): Canvas
+    -- Draws into a 4-sample image and resolves the result into a 1-sample image.
+    function new_msaa_canvas(self, msaa_image: Image, resolve_image: Image, clear_color: Color?): Canvas
+    function new_screen_msaa_canvas(self, msaa_screen_image: ScreenImage, resolve_screen_image: ScreenImage, clear_color: Color?): Canvas
+
+    -- Meshes. tolerance (default 0.1): max distance from the true curve; smaller is smoother.
     function new_circle(self, mode: DrawMode, x: number, y: number, radius: number, color: Color, tolerance: number?): Mesh
+    function new_ellipse(self, mode: DrawMode, x: number, y: number, radius_x: number, radius_y: number, color: Color, tolerance: number?): Mesh
     function new_rectangle(self, mode: DrawMode, bounds: Rect, color: Color): Mesh
+    function new_rounded_rectangle(self, mode: DrawMode, bounds: Rect, corner_radius: number, color: Color): Mesh
+    -- An open line through at least two points.
+    function new_line(self, points: { Vec2 }, width: number, color: Color): Mesh
+    function new_polyline(self, mode: DrawMode, points: { Vec2 }, color: Color): Mesh
+    -- A closed shape through the points.
+    function new_polygon(self, mode: DrawMode, points: { Vec2 }, color: Color): Mesh
+
+    -- Text
     function new_text(self, contents: string): Text
 end
 

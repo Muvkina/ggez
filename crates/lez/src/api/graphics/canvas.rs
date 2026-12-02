@@ -1,9 +1,13 @@
-//! `LCanvas` and `ctx.graphics:new_canvas(clear_color?)`.
+//! `LCanvas` and its constructors: `ctx.graphics:new_canvas(...)`, `new_image_canvas(...)`,
+//! `new_screen_image_canvas(...)`, `new_msaa_canvas(...)`, `new_screen_msaa_canvas(...)`.
 
 use ggez::graphics::Canvas;
-use mlua::{AnyUserData, Error as LuaError, Result as LuaResult, UserData, UserDataMethods, Value};
+use mlua::{
+    AnyUserData, Error as LuaError, Result as LuaResult, UserData, UserDataMethods, UserDataRef,
+    UserDataRefMut, Value,
+};
 
-use super::{GraphicsApi, drawable};
+use super::{GraphicsApi, LImage, LScreenImage, drawable};
 use crate::api::context::ContextHandle;
 use crate::error::GameResultExt;
 use crate::values::LColor;
@@ -43,9 +47,10 @@ impl UserData for LCanvas {
     }
 }
 
-/// Adds `ctx.graphics:new_canvas(clear_color?)`: a canvas drawing to the window, cleared to
-/// `clear_color` first (or not cleared when it's `nil`).
+/// Adds the canvas constructors to `ctx.graphics`. Each takes its target(s) first and an
+/// optional `clear_color` last; `nil` means the target isn't cleared before drawing.
 pub(super) fn add_graphics_methods(methods: &mut impl UserDataMethods<GraphicsApi>) {
+    // `new_canvas(clear_color?)`: draws to the window.
     methods.add_method(
         "new_canvas",
         |_lua, graphics, clear_color: Option<LColor>| {
@@ -53,6 +58,80 @@ pub(super) fn add_graphics_methods(methods: &mut impl UserDataMethods<GraphicsAp
             let canvas = graphics
                 .0
                 .with(|ctx| Canvas::from_frame(ctx, clear_color))?;
+            Ok(LCanvas(Some(canvas)))
+        },
+    );
+
+    // `new_image_canvas(image, clear_color?)`: draws into an image from `new_canvas_image`.
+    methods.add_method(
+        "new_image_canvas",
+        |_lua, graphics, (target_image, clear_color): (UserDataRef<LImage>, Option<LColor>)| {
+            let clear_color = clear_color.map(|color| color.0);
+            // `Image` clones are cheap handles to the same GPU texture.
+            let target_image = target_image.0.clone();
+            let canvas = graphics
+                .0
+                .with(|ctx| Canvas::from_image(ctx, target_image, clear_color))?;
+            Ok(LCanvas(Some(canvas)))
+        },
+    );
+
+    // `new_screen_image_canvas(screen_image, clear_color?)`: draws into a window-sized image.
+    methods.add_method(
+        "new_screen_image_canvas",
+        |_lua,
+         graphics,
+         (mut target_screen_image, clear_color): (UserDataRefMut<LScreenImage>, Option<LColor>)| {
+            let clear_color = clear_color.map(|color| color.0);
+            let canvas = graphics.0.with(|ctx| {
+                Canvas::from_screen_image(ctx, &mut target_screen_image.0, clear_color)
+            })?;
+            Ok(LCanvas(Some(canvas)))
+        },
+    );
+
+    // `new_msaa_canvas(msaa_image, resolve_image, clear_color?)`: draws into a multisampled
+    // image (`samples = 4`) and resolves the result into a normal image (`samples = 1`).
+    methods.add_method(
+        "new_msaa_canvas",
+        |_lua,
+         graphics,
+         (msaa_image, resolve_image, clear_color): (
+            UserDataRef<LImage>,
+            UserDataRef<LImage>,
+            Option<LColor>,
+        )| {
+            let clear_color = clear_color.map(|color| color.0);
+            let msaa_image = msaa_image.0.clone();
+            let resolve_image = resolve_image.0.clone();
+            let canvas = graphics
+                .0
+                .with(|ctx| Canvas::from_msaa(ctx, msaa_image, resolve_image, clear_color))?;
+            Ok(LCanvas(Some(canvas)))
+        },
+    );
+
+    // `new_screen_msaa_canvas(msaa_screen_image, resolve_screen_image, clear_color?)`: the
+    // window-sized version of `new_msaa_canvas`. Passing the same screen image twice is a Lua
+    // error ("already borrowed"), not a crash.
+    methods.add_method(
+        "new_screen_msaa_canvas",
+        |_lua,
+         graphics,
+         (mut msaa_screen_image, mut resolve_screen_image, clear_color): (
+            UserDataRefMut<LScreenImage>,
+            UserDataRefMut<LScreenImage>,
+            Option<LColor>,
+        )| {
+            let clear_color = clear_color.map(|color| color.0);
+            let canvas = graphics.0.with(|ctx| {
+                Canvas::from_screen_msaa(
+                    ctx,
+                    &mut msaa_screen_image.0,
+                    &mut resolve_screen_image.0,
+                    clear_color,
+                )
+            })?;
             Ok(LCanvas(Some(canvas)))
         },
     );

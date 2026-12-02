@@ -7,7 +7,7 @@ mod mesh;
 mod text;
 
 pub use canvas::LCanvas;
-pub use image::LImage;
+pub use image::{LImage, LScreenImage};
 pub use mesh::LMesh;
 pub use text::LText;
 
