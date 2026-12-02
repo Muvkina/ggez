@@ -337,6 +337,10 @@ impl ContextBuilder {
 
     /// Add a new read-only filesystem path to the places to search
     /// for resources.
+    ///
+    /// These paths are searched before the default resource folders and the user's data and
+    /// config folders, in the order they were added, so a file the game writes can't hide a
+    /// resource with the same path.
     #[must_use]
     pub fn add_resource_path<T>(mut self, path: T) -> Self
     where
@@ -385,8 +389,10 @@ impl ContextBuilder {
             &self.resources_zip_name,
         )?;
 
-        for path in &self.paths {
-            fs.mount(path, true);
+        // Reversed with `mount_first`, so the first path added is searched first, before the
+        // default folders and the user's save folder.
+        for path in self.paths.iter().rev() {
+            fs.mount_first(path, true);
         }
 
         for zipfile_bytes in self.memory_zip_files {
@@ -425,8 +431,10 @@ impl ContextBuilder {
             &self.resources_zip_name,
         )?;
 
-        for path in &self.paths {
-            fs.mount(path, true);
+        // Reversed with `mount_first`, so the first path added is searched first, before the
+        // default folders and the user's save folder.
+        for path in self.paths.iter().rev() {
+            fs.mount_first(path, true);
         }
 
         for zipfile_bytes in self.memory_zip_files {

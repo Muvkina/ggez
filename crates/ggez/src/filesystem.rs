@@ -2,6 +2,9 @@
 //!
 //! This module provides access to files in specific places:
 //!
+//! * Folders added with
+//!   [`ContextBuilder::add_resource_path`](../struct.ContextBuilder.html#method.add_resource_path),
+//!   in the order they were added,
 //! * The `resources/` subdirectory in the same directory as the
 //!   program executable, if any,
 //! * The `resources.zip` file in the same
@@ -365,6 +368,15 @@ impl Filesystem {
         let physfs = vfs::PhysicalFS::new(path, readonly);
         trace!("Mounting new path: {physfs:?}");
         self.vfs_mut().push_back(Box::new(physfs));
+    }
+
+    /// Like [`mount`](Self::mount), but searched *before* every other location, including the
+    /// user data and config folders. A file written by the game can then never hide a file in
+    /// this folder.
+    pub fn mount_first(&self, path: &path::Path, readonly: bool) {
+        let physfs = vfs::PhysicalFS::new(path, readonly);
+        trace!("Mounting new path first: {physfs:?}");
+        self.vfs_mut().push_front(Box::new(physfs));
     }
 
     /// Adds any object that implements Read + Seek as a zip file.

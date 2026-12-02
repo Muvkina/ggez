@@ -360,6 +360,14 @@ declare ggez: {
     -- "#rrggbb" or "#rrggbbaa" (the leading '#' is optional) -> Color with 0..1 components.
     -- Errors on any other format.
     color_from_hex: (hex: string) -> Color,
+    -- Table, string, number, boolean or nil -> JSON text (keys sorted). Lists (keys 1..n)
+    -- become arrays, with holes as null. Other tables need string keys: JSON has no number
+    -- keys, and decoding always gives string keys back. Errors on functions, userdata,
+    -- self-containing tables, number keys (also lists mixed with named keys), and NaN or
+    -- infinite numbers. `pretty` adds indentation and newlines.
+    json_encode: (value: any, pretty: boolean?) -> string,
+    -- JSON text -> Lua value. JSON null becomes nil. Errors on invalid JSON.
+    json_decode: (json_text: string) -> any,
 }
 
 --------------------------------------------------------------------------------
@@ -494,6 +502,30 @@ declare extern type SpatialSource with
     function set_ears(self, left_ear: Vec3, right_ear: Vec3): ()
 end
 
+-- ctx.fs: whole-file access. Paths start with "/" and can't contain "..".
+-- Reads search the project folder first, then the save folder; writes always go to the save
+-- folder (one per project). A save written under a project file's path (e.g. "/main.luau")
+-- is never read back, so give saves their own names. Failures raise an error naming the path.
+declare extern type Fs with
+    -- The file's contents. Luau strings can hold any bytes, so this works for binary files too.
+    function read(self, path: string): string
+    -- Creates or replaces the file, creating missing parent folders.
+    function write(self, path: string, contents: string): ()
+    -- Adds to the end of the file, creating it and missing parent folders if needed.
+    function append(self, path: string, contents: string): ()
+    function exists(self, path: string): boolean
+    function is_file(self, path: string): boolean
+    function is_dir(self, path: string): boolean
+    -- Full paths of the folder's entries, sorted, merged from the project and save folders.
+    -- Errors if the folder doesn't exist.
+    function read_dir(self, path: string): { string }
+    -- Also creates missing parent folders.
+    function create_dir(self, path: string): ()
+    function delete(self, path: string): ()
+    -- Deletes the folder and everything in it. Refuses "/" (the whole save folder).
+    function delete_dir(self, path: string): ()
+end
+
 -- ctx.audio. Paths are inside the resource filesystem, e.g. "/pew.ogg".
 declare extern type Audio with
     function new_source(self, path: string): Source
@@ -550,6 +582,7 @@ declare extern type Context with
     window: Window
     graphics: Graphics
     audio: Audio
+    fs: Fs
 
     -- Ends the game at the start of the next frame.
     function request_quit(self): ()

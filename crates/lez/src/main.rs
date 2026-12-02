@@ -1,5 +1,5 @@
 //! Entry window for lez
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ggez::{ContextBuilder, GameError, GameResult, event};
 use lez::{
@@ -36,9 +36,10 @@ fn run() -> GameResult {
         )));
     }
 
-    // Window + resources. The project folder is mounted as the resource root, so scripts
-    // load assets with paths like "/dragon1.png".
-    let (mut ctx, event_loop) = ContextBuilder::new("lez", "lez")
+    // Window + resources. The project folder is mounted (read-only) as the resource root, so
+    // scripts load assets with paths like "/dragon1.png". The id picks the save folder that
+    // `ctx.fs` writes to, so each project gets its own.
+    let (mut ctx, event_loop) = ContextBuilder::new(&project_id(&project_dir), "lez")
         .add_resource_path(project_dir)
         .build()?;
 
@@ -57,4 +58,41 @@ fn run() -> GameResult {
     game.call_hook(&mut ctx, "setup", ())?; // one-time setup hook
 
     event::run(ctx, event_loop, game) // never returns until the window closes
+}
+
+/// The ggez game id for a project: `lez-` plus the project folder's name, e.g. `lez-audio`.
+/// ggez uses the id as the save folder's name, so projects don't share saves. The prefix keeps
+/// it from colliding with other apps' folders (on Linux the id alone is the folder name).
+///
+/// The id also names ggez's config folder (ggez reads `/conf.toml` from the searched folders,
+/// so a file left in the old shared `lez` folder no longer applies) and, on Linux, the
+/// X11/Wayland app id, so each project shows up as its own application. That's intended: each
+/// project is a separate game, and exported games will have their own ids anyway.
+///
+/// Later `conf.luau` can set an explicit id; two projects in folders with the same name share
+/// saves until then.
+fn project_id(project_dir: &Path) -> String {
+    // `canonicalize` turns "." or "../game" into a path whose last part is the real folder name.
+    let folder_name = project_dir
+        .canonicalize()
+        .ok()
+        .and_then(|full_path| {
+            full_path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| "project".to_owned());
+    format!("lez-{folder_name}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_ids_use_the_folder_name() {
+        assert_eq!(project_id(Path::new(DEFAULT_PROJECT_DIR)), "lez-hello");
+        let examples_dir = Path::new(DEFAULT_PROJECT_DIR).join("..");
+        assert_eq!(project_id(&examples_dir), "lez-examples");
+    }
 }

@@ -6,6 +6,7 @@
 
 pub mod audio;
 mod context;
+mod fs;
 mod globals;
 pub mod graphics;
 mod input;

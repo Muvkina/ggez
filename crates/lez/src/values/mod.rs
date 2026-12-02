@@ -5,12 +5,14 @@
 
 mod color;
 mod draw_param;
+mod json;
 mod math;
 mod names;
 mod options;
 
 pub use color::{LColor, parse_hex_color};
 pub use draw_param::{LDrawMode, LDrawParam};
+pub use json::{decode_json, encode_json};
 pub use math::{LRect, LVec2, LVec3};
 pub(crate) use names::{key_code, mouse_button};
 pub use options::{LCursorIcon, LFullscreenType, merge_window_mode};

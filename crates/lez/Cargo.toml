@@ -10,4 +10,5 @@ license = "MIT"
 
 [dependencies]
 mlua.workspace = true
+serde_json.workspace = true
 ggez = { path = "../ggez" }
