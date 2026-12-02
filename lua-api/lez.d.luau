@@ -45,6 +45,10 @@
 --
 --   function resize_event(ctx: Context, width: number, height: number) end
 --   function focus_event(ctx: Context, gained: boolean) end
+--   -- iOS, Android and web only: the app was paused by the system (sent to the background) and
+--   -- later continues. update and draw don't run in between; save progress in suspend_event.
+--   function suspend_event(ctx: Context) end
+--   function resume_event(ctx: Context) end
 --   -- Return true to cancel quitting (e.g. to ask "save first?"); nil or false quits.
 --   function quit_event(ctx: Context): boolean? end
 --

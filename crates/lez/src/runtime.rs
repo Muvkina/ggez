@@ -199,6 +199,14 @@ impl EventHandler for LuaGame {
         self.call_hook(ctx, "focus_event", gained)
     }
 
+    fn suspend_event(&mut self, ctx: &mut Context) -> GameResult {
+        self.call_hook(ctx, "suspend_event", ())
+    }
+
+    fn resume_event(&mut self, ctx: &mut Context) -> GameResult {
+        self.call_hook(ctx, "resume_event", ())
+    }
+
     // The hook returns `true` to cancel quitting; a missing hook or `nil` means quit.
     fn quit_event(&mut self, ctx: &mut Context) -> GameResult<bool> {
         let cancel_quit = self.call_hook_returning::<Option<bool>>(ctx, "quit_event", ())?;

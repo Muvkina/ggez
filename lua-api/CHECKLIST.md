@@ -55,6 +55,7 @@ Last status update: 2026-12-02, checked against `crates/lez/src`.
 - [*] P1 `text_input_event(ctx, text)`: lez-only, derived from key presses (control characters
       filtered out)
 - [*] P1 `resize_event(ctx, width, height)`, `focus_event(ctx, gained)`
+- [*] P1 `suspend_event(ctx)` / `resume_event(ctx)`: iOS, Android and web only
 - [*] P1 `quit_event(ctx)`: return `true` to cancel; no automatic Escape-to-quit
 - [*] P1 `mouse_enter_or_leave(ctx, entered)`
 - [*] P2 `raw_mouse_motion_event(ctx, dx, dy)`

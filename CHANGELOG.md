@@ -6,6 +6,11 @@
 - `Filesystem::mount_first`, and `is_resource_file`, `is_resource_dir`, `read_resource` and
   `read_resource_dir`, which only search the game's own files (not the user data/config folders).
 - `event::run_custom` for custom context types.
+- Surface lifecycle for mobile and web: `EventHandler::suspend_event` / `resume_event` (iOS,
+  Android and web), and `GraphicsContext::destroy_surface`, `create_surface` and `has_surface`,
+  which `event::run` calls when Android drops and re-creates the window's surface. No frames run
+  while suspended or without a surface, and `TimeContext::skip_paused_time` keeps the paused time
+  out of the next frame's delta.
 
 ## Changed
 
@@ -35,6 +40,8 @@
 
 ## Fixed
 
+- No more wgpu panic ("non-existent resource SurfaceId") when the game stops because of an error
+  in `draw`.
 - `BlendMode::LIGHTEN` and `BlendMode::DARKEN` no longer panic in wgpu (min/max blending needs
   `One` blend factors).
 - `ZipFS` reports folders (`is_dir`, `exists`) and `read_dir` lists a folder's direct children,

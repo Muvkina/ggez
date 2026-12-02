@@ -79,6 +79,10 @@ pub enum ErrorOrigin {
     QuitEvent,
     /// error originated in `resize_event()`
     ResizeEvent,
+    /// error originated in `suspend_event()`
+    SuspendEvent,
+    /// error originated in `resume_event()`
+    ResumeEvent,
 }
 
 /// A trait defining event callbacks.  This is your primary interface with
@@ -241,6 +245,24 @@ where
         Ok(())
     }
 
+    /// Called when the app is paused by the system: on iOS when it stops being active (going to
+    /// the background, or covered by a call or Control Center), on Android when it's no longer
+    /// visible, and on the web when the page goes into the back/forward cache. Desktop platforms
+    /// never call it.
+    ///
+    /// `update` and `draw` aren't called until [`resume_event`](Self::resume_event), so this is
+    /// the place to save progress or pause music.
+    fn suspend_event(&mut self, _ctx: &mut C) -> Result<(), E> {
+        Ok(())
+    }
+
+    /// Called when the app continues after [`suspend_event`](Self::suspend_event). Not called
+    /// when the game first starts. The time spent suspended isn't counted in
+    /// `ctx.time.delta()`.
+    fn resume_event(&mut self, _ctx: &mut C) -> Result<(), E> {
+        Ok(())
+    }
+
     /// Called upon a quit event.  If it returns true,
     /// the game does not exit (the quit event is cancelled).
     fn quit_event(&mut self, _ctx: &mut C) -> Result<bool, E> {
@@ -377,8 +399,11 @@ where
 {
     fn can_create_surfaces(&mut self, event_loop: &dyn ActiveEventLoop) {
         // Only the first call creates the window and the game. Later calls (Android, after
-        // `destroy_surfaces`) will re-create the surface; see PLAN Phase 1 step 2.
+        // `destroy_surfaces`) re-create the surface.
         let Some(startup) = self.startup.take() else {
+            if let Some(game) = &mut self.game {
+                game.can_create_surfaces(event_loop);
+            }
             return;
         };
         let started = (startup.make_context)(event_loop).and_then(|mut ctx| {
@@ -390,6 +415,7 @@ where
                 self.game = Some(RunningGame {
                     ctx,
                     state,
+                    suspended: false,
                     _p: PhantomData,
                 });
                 // Run frames continuously from now on (winit's default waits for events).
@@ -399,6 +425,24 @@ where
                 *self.startup_error.borrow_mut() = Some(error);
                 event_loop.exit();
             }
+        }
+    }
+
+    fn destroy_surfaces(&mut self, event_loop: &dyn ActiveEventLoop) {
+        if let Some(game) = &mut self.game {
+            game.destroy_surfaces(event_loop);
+        }
+    }
+
+    fn suspended(&mut self, event_loop: &dyn ActiveEventLoop) {
+        if let Some(game) = &mut self.game {
+            game.suspended(event_loop);
+        }
+    }
+
+    fn resumed(&mut self, event_loop: &dyn ActiveEventLoop) {
+        if let Some(game) = &mut self.game {
+            game.resumed(event_loop);
         }
     }
 
@@ -452,6 +496,8 @@ where
 {
     ctx: C,
     state: S,
+    /// Between winit's `suspended` and `resumed` (iOS, Android and web only).
+    suspended: bool,
     _p: PhantomData<E>,
 }
 
@@ -488,7 +534,76 @@ where
             return;
         }
 
-        event_loop.set_control_flow(ControlFlow::Poll);
+        self.update_control_flow(event_loop);
+    }
+
+    /// No frames run while the app is suspended or has no surface to draw to.
+    fn is_paused(&mut self) -> bool {
+        self.suspended || !HasMut::<GraphicsContext>::retrieve_mut(&mut self.ctx).has_surface()
+    }
+
+    /// Runs frames continuously, or waits for events while paused. Without a surface nothing
+    /// limits the frame rate (presenting does that), so polling would spin the CPU.
+    fn update_control_flow(&mut self, event_loop: &dyn ActiveEventLoop) {
+        let control_flow = if self.is_paused() {
+            ControlFlow::Wait
+        } else {
+            ControlFlow::Poll
+        };
+        event_loop.set_control_flow(control_flow);
+    }
+
+    /// Called whenever something that paused frames ends. If frames run again, the paused time
+    /// is skipped so the next `update` doesn't see one huge frame.
+    fn after_pause_ends(&mut self, event_loop: &dyn ActiveEventLoop) {
+        if !self.is_paused() {
+            HasMut::<crate::timer::TimeContext>::retrieve_mut(&mut self.ctx).skip_paused_time();
+        }
+        self.update_control_flow(event_loop);
+    }
+
+    fn destroy_surfaces(&mut self, event_loop: &dyn ActiveEventLoop) {
+        HasMut::<GraphicsContext>::retrieve_mut(&mut self.ctx).destroy_surface();
+        self.update_control_flow(event_loop);
+    }
+
+    fn can_create_surfaces(&mut self, event_loop: &dyn ActiveEventLoop) {
+        if let Err(error) = HasMut::<GraphicsContext>::retrieve_mut(&mut self.ctx).create_surface()
+        {
+            error!("Error on GraphicsContext::create_surface(): {error:?}");
+            eprintln!("Error on GraphicsContext::create_surface(): {error:?}");
+            event_loop.exit();
+            return;
+        }
+        self.after_pause_ends(event_loop);
+    }
+
+    fn suspended(&mut self, event_loop: &dyn ActiveEventLoop) {
+        self.suspended = true;
+        self.update_control_flow(event_loop);
+        let res = self.state.suspend_event(&mut self.ctx);
+        // `catch_error` already exits the event loop for a fatal error; nothing runs after.
+        if catch_error(
+            &mut self.ctx,
+            res,
+            &mut self.state,
+            event_loop,
+            ErrorOrigin::SuspendEvent,
+        ) {}
+    }
+
+    fn resumed(&mut self, event_loop: &dyn ActiveEventLoop) {
+        self.suspended = false;
+        self.after_pause_ends(event_loop);
+        let res = self.state.resume_event(&mut self.ctx);
+        // `catch_error` already exits the event loop for a fatal error; nothing runs after.
+        if catch_error(
+            &mut self.ctx,
+            res,
+            &mut self.state,
+            event_loop,
+            ErrorOrigin::ResumeEvent,
+        ) {}
     }
 
     fn window_event(
@@ -748,6 +863,9 @@ where
         // Make sure to include calls to `GraphicsContext::begin_frame()` and
         // `GraphicsContext::end_frame()` before/after the drawing routine in
         // your custom event loop.
+        if self.is_paused() {
+            return;
+        }
         let time = HasMut::<crate::timer::TimeContext>::retrieve_mut(&mut self.ctx);
         time.tick();
 

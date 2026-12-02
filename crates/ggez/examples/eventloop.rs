@@ -32,6 +32,14 @@ impl ApplicationHandler for CustomApplicationHandler {
     // winit 0.31 only allows creating windows here, after the event loop has started.
     fn can_create_surfaces(&mut self, event_loop: &dyn ActiveEventLoop) {
         let Some(builder) = self.builder.take() else {
+            // Called again after `destroy_surfaces` (Android, back from the background).
+            if let Some(ctx) = &mut self.ctx {
+                if let Err(error) = ctx.gfx.create_surface() {
+                    eprintln!("Could not re-create the surface: {error}");
+                    event_loop.exit();
+                }
+                ctx.time.skip_paused_time();
+            }
             return;
         };
         match builder.build(event_loop) {
@@ -43,6 +51,14 @@ impl ApplicationHandler for CustomApplicationHandler {
                 eprintln!("Could not create the context: {error}");
                 event_loop.exit();
             }
+        }
+    }
+
+    // Android drops the window's surface while the app is in the background. Until
+    // `can_create_surfaces` runs again, `begin_frame` returns `false`.
+    fn destroy_surfaces(&mut self, _event_loop: &dyn ActiveEventLoop) {
+        if let Some(ctx) = &mut self.ctx {
+            ctx.gfx.destroy_surface();
         }
     }
 

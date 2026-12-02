@@ -50,7 +50,13 @@ pub struct WgpuContext {
 pub struct GraphicsContext {
     pub(crate) wgpu: Arc<WgpuContext>,
 
-    pub(crate) surface: wgpu::Surface<'static>,
+    // Declared before `surface`: fields drop in declaration order, and a frame still in
+    // progress (the game stopped by an error in `draw`) holds a texture from the surface;
+    // wgpu panics if the surface goes first.
+    pub(crate) fcx: Option<FrameContext>,
+    /// `None` between `destroy_surface` and `create_surface` (Android drops the native window
+    /// while the app is in the background); frames are skipped then.
+    pub(crate) surface: Option<wgpu::Surface<'static>>,
     // winit 0.31's windows are trait objects (`Box<dyn Window>` from `create_window`); an `Arc`
     // lets the wgpu surface share it.
     pub(crate) window: Arc<dyn Window>,
@@ -66,7 +72,6 @@ pub struct GraphicsContext {
     pub(crate) frame_image: Option<Image>,
     pub(crate) frame_msaa_image: Option<Image>,
 
-    pub(crate) fcx: Option<FrameContext>,
     pub(crate) text: TextRenderer,
     pub(crate) fonts: HashMap<String, FontId>,
     pub(crate) uniform_arena: GrowingBufferArena,
@@ -311,6 +316,7 @@ impl GraphicsContext {
         };
 
         surface.configure(&wgpu.device, &surface_config);
+        let surface = Some(surface);
 
         let mut bind_group_cache = BindGroupCache::new();
         let pipeline_cache = PipelineCache::new();
@@ -621,7 +627,8 @@ impl GraphicsContext {
     /// Begins a new frame.
     ///
     /// The only situation you need to call this in is when you are rolling your own event loop.
-    /// Returns `Ok(false)` when the surface is occluded; callers should skip drawing that frame.
+    /// Returns `Ok(false)` when the surface is occluded or destroyed (see
+    /// [`destroy_surface`](Self::destroy_surface)); callers should skip drawing that frame.
     /// `Ok(true)` means a frame was acquired.
     pub fn begin_frame(&mut self) -> GameResult<bool> {
         if self.fcx.is_some() {
@@ -631,7 +638,10 @@ impl GraphicsContext {
         }
 
         let frame = loop {
-            match self.surface.get_current_texture() {
+            let Some(surface) = &self.surface else {
+                return Ok(false);
+            };
+            match surface.get_current_texture() {
                 wgpu::CurrentSurfaceTexture::Success(frame) => break frame,
                 wgpu::CurrentSurfaceTexture::Suboptimal(tex) => {
                     // Drop the SurfaceTexture before reconfiguring the surface, otherwise wgpu panics
@@ -643,12 +653,8 @@ impl GraphicsContext {
                 wgpu::CurrentSurfaceTexture::Timeout => continue,
                 wgpu::CurrentSurfaceTexture::Occluded => return Ok(false),
                 wgpu::CurrentSurfaceTexture::Lost => {
-                    self.surface = self
-                        .wgpu
-                        .instance
-                        .create_surface(self.window.clone())
-                        .map_err(|_| GameError::GraphicsInitializationError)?;
-                    self.reconfigure_surface();
+                    self.destroy_surface();
+                    self.create_surface()?;
                 }
 
                 wgpu::CurrentSurfaceTexture::Validation => {
@@ -746,14 +752,53 @@ impl GraphicsContext {
         }
     }
 
+    /// Drops the window's render surface. `event::run` calls this from winit's
+    /// `destroy_surfaces` (Android, when the app goes to the background); a custom event loop
+    /// should do the same. Until [`create_surface`](Self::create_surface) is called,
+    /// [`begin_frame`](Self::begin_frame) returns `Ok(false)`. Images, meshes and other GPU
+    /// resources are kept.
+    pub fn destroy_surface(&mut self) {
+        // An unfinished frame holds a texture from the surface; it's never presented.
+        self.fcx = None;
+        self.surface = None;
+    }
+
+    /// Re-creates the window's render surface after [`destroy_surface`](Self::destroy_surface).
+    /// `event::run` calls this from winit's `can_create_surfaces`. Does nothing if the surface
+    /// exists, since winit may send `can_create_surfaces` more than once.
+    ///
+    /// # Errors
+    ///
+    /// Returns `GraphicsInitializationError` if wgpu can't create a surface for the window.
+    pub fn create_surface(&mut self) -> GameResult {
+        if self.surface.is_some() {
+            return Ok(());
+        }
+        let surface = self
+            .wgpu
+            .instance
+            .create_surface(self.window.clone())
+            .map_err(|_| GameError::GraphicsInitializationError)?;
+        self.surface = Some(surface);
+        self.reconfigure_surface();
+        Ok(())
+    }
+
+    /// Whether the window currently has a render surface (see
+    /// [`destroy_surface`](Self::destroy_surface)).
+    pub fn has_surface(&self) -> bool {
+        self.surface.is_some()
+    }
+
     fn reconfigure_surface(&mut self) {
         let _ = self.wgpu.device.poll(wgpu::PollType::wait_indefinitely());
 
         let size = self.window.surface_size();
         self.surface_config.width = size.width.max(1);
         self.surface_config.height = size.height.max(1);
-        self.surface
-            .configure(&self.wgpu.device, &self.surface_config);
+        if let Some(surface) = &self.surface {
+            surface.configure(&self.wgpu.device, &self.surface_config);
+        }
     }
 
     pub(crate) fn on_resize(&mut self) {
@@ -842,8 +887,9 @@ impl GraphicsContext {
         self.surface_config.width = size.width.max(1);
         self.surface_config.height = size.height.max(1);
 
-        self.surface
-            .configure(&self.wgpu.device, &self.surface_config);
+        if let Some(surface) = &self.surface {
+            surface.configure(&self.wgpu.device, &self.surface_config);
+        }
 
         Ok(())
     }

@@ -213,6 +213,15 @@ impl TimeContext {
 
         self.residual_update_dt += time_since_last;
     }
+
+    /// Makes the next [`tick`](Self::tick) measure from now, so time spent paused (the app in
+    /// the background) doesn't show up as one long frame, and
+    /// [`check_update_time`](Self::check_update_time) doesn't try to catch up on it.
+    /// `event::run` calls this when frames resume; a custom event loop should do the same.
+    pub fn skip_paused_time(&mut self) {
+        self.last_instant = time::Instant::now();
+        self.residual_update_dt = time::Duration::ZERO;
+    }
 }
 
 impl Default for TimeContext {
