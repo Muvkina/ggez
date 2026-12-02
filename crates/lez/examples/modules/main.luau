@@ -4,6 +4,7 @@
 --   player.luau                  require("./player")      (relative to this file)
 --   lib/vector/init.luau         require("@lib/vector")   (alias from .luaurc, folder module)
 --   lib/vector/math_helpers.luau require("@self/math_helpers") inside lib/vector/init.luau
+--   conf.luau                    window title, size and save id, read before the window opens
 --
 --   Arrow keys / WASD   move
 --   Escape              quit
@@ -15,7 +16,6 @@ local player = require("./player")
 local player_state: player.Player
 
 function setup(ctx: Context)
-    ctx.window:set_title("lez modules")
     player_state = player.new(ctx, { x = 200, y = 200 })
 end
 

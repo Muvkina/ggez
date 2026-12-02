@@ -50,7 +50,7 @@ impl UserData for LScreenImage {
 /// # Errors
 ///
 /// Returns a Lua runtime error unless `samples` is 1 or 4.
-pub(super) fn check_sample_count(samples: u32) -> LuaResult<u32> {
+pub(crate) fn check_sample_count(samples: u32) -> LuaResult<u32> {
     if SUPPORTED_SAMPLE_COUNTS.contains(&samples) {
         Ok(samples)
     } else {

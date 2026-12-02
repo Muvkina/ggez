@@ -133,7 +133,8 @@ export type CursorName =
 -- "True" is exclusive fullscreen at the window's size; "Desktop" is borderless fullscreen.
 export type FullscreenType = "Windowed" | "True" | "Desktop"
 
--- Fields for ctx.window:set_mode. Only the fields given change; sizes are physical pixels.
+-- Fields for ctx.window:set_mode (and conf.luau's `mode`). Only the fields given change;
+-- sizes are physical pixels. Unknown keys are errors.
 export type WindowMode = {
     width: number?,
     height: number?,
@@ -154,6 +155,32 @@ export type WindowMode = {
 }
 
 export type Resolution = { width: number, height: number }
+
+-- Graphics backends ggez can use. "All" (the default) picks the right one for the platform.
+export type BackendName = "All" | "OnlyPrimary" | "Vulkan" | "Metal" | "Dx12" | "Gl" | "BrowserWebGpu"
+
+-- Settings for when the window opens (conf.luau's `window` table).
+export type WindowSetup = {
+    title: string?,
+    -- Path inside the project, e.g. "/icon.png".
+    icon: string?,
+    vsync: boolean?,
+    -- MSAA: 1 or 4.
+    samples: number?,
+    srgb: boolean?,
+}
+
+-- What conf.luau returns. Every field is optional, and unknown keys are errors. Annotate it
+-- for completion: `local conf: Conf = { ... } return conf`.
+export type Conf = {
+    -- Names the save folder (default: the project folder's name). Letters, digits, '-', '_'
+    -- and '.'.
+    id: string?,
+    window: WindowSetup?,
+    -- The same table ctx.window:set_mode takes.
+    mode: WindowMode?,
+    backend: BackendName?,
+}
 
 -- Physical key names: winit 0.30 KeyCode variant names.
 export type KeyName =

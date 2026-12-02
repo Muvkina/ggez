@@ -9,7 +9,25 @@ use ggez::input::mouse::CursorIcon;
 use ggez::winit::dpi::LogicalSize;
 use mlua::{Error as LuaError, FromLua, Lua, LuaSerdeExt, Result as LuaResult, Table, Value};
 
-use crate::values::{LVec2, conversion_error};
+use crate::values::{LVec2, conversion_error, reject_unknown_keys};
+
+/// The fields `merge_window_mode` reads; anything else in the table is an error.
+const WINDOW_MODE_KEYS: [&str; 14] = [
+    "width",
+    "height",
+    "maximized",
+    "fullscreen_type",
+    "borderless",
+    "transparent",
+    "min_width",
+    "min_height",
+    "max_width",
+    "max_height",
+    "resizable",
+    "visible",
+    "resize_on_scale_factor_change",
+    "logical_size",
+];
 
 /// A `FullscreenType` from `"Windowed"`, `"True"` or `"Desktop"`.
 pub struct LFullscreenType(pub FullscreenType);
@@ -51,8 +69,9 @@ impl FromLua for LCursorIcon {
 ///
 /// # Errors
 ///
-/// Returns a Lua error if a field has the wrong type.
+/// Returns a Lua error if a field has the wrong type or the table has an unknown key.
 pub fn merge_window_mode(table: &Table, mut window_mode: WindowMode) -> LuaResult<WindowMode> {
+    reject_unknown_keys(table, &WINDOW_MODE_KEYS, "window mode")?;
     if let Some(width) = table.get::<Option<f32>>("width")? {
         window_mode.width = width;
     }
@@ -130,5 +149,13 @@ mod tests {
         assert!(merged_mode.borderless);
         assert!(merged_mode.resizable);
         assert_eq!((merged_mode.width, merged_mode.height), (640.0, 480.0));
+    }
+
+    #[test]
+    fn set_mode_rejects_unknown_keys() {
+        let lua = Lua::new();
+        let table: Table = lua.load("{ widht = 800 }").eval().unwrap();
+        let error = merge_window_mode(&table, WindowMode::default()).unwrap_err();
+        assert!(error.to_string().contains("unknown key 'widht'"), "{error}");
     }
 }

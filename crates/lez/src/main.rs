@@ -1,8 +1,10 @@
 //! Entry window for lez
 use std::path::{Path, PathBuf};
 
+use ggez::filesystem::Filesystem;
 use ggez::{ContextBuilder, GameError, GameResult, event};
 use lez::{
+    conf::load_project_conf,
     error::{describe_error, game_err},
     register,
     require::{MAIN_SCRIPT_PATH, chunk_name_for},
@@ -37,10 +39,23 @@ fn run() -> GameResult {
         )));
     }
 
+    // conf.luau has to be read before the window exists, so through a temporary ggez
+    // filesystem with the project mounted the same way the real one will be.
+    let conf_filesystem = Filesystem::new("lez", "lez", "resources", "resources.zip")?;
+    conf_filesystem.mount_first(&project_dir, true);
+    let project_conf = load_project_conf(&conf_filesystem)?;
+    let game_id = match project_conf.id {
+        Some(conf_id) => format!("lez-{conf_id}"),
+        None => project_id(&project_dir),
+    };
+
     // Window + resources. The project folder is mounted (read-only) as the resource root, so
     // scripts load assets with paths like "/dragon1.png". The id picks the save folder that
-    // `ctx.fs` writes to, so each project gets its own.
-    let (mut ctx, event_loop) = ContextBuilder::new(&project_id(&project_dir), "lez")
+    // `ctx.fs` writes to, so each project gets its own. ggez's own `conf.toml` is turned off:
+    // conf.luau is the only place a project's settings come from.
+    let (mut ctx, event_loop) = ContextBuilder::new(&game_id, "lez")
+        .default_conf(project_conf.conf)
+        .with_conf_file(false)
         .add_resource_path(project_dir)
         .build()?;
 
@@ -66,13 +81,12 @@ fn run() -> GameResult {
 /// ggez uses the id as the save folder's name, so projects don't share saves. The prefix keeps
 /// it from colliding with other apps' folders (on Linux the id alone is the folder name).
 ///
-/// The id also names ggez's config folder (ggez reads `/conf.toml` from the searched folders,
-/// so a file left in the old shared `lez` folder no longer applies) and, on Linux, the
+/// The id also names ggez's config folder and, on Linux, the
 /// X11/Wayland app id, so each project shows up as its own application. That's intended: each
 /// project is a separate game, and exported games will have their own ids anyway.
 ///
-/// Later `conf.luau` can set an explicit id; two projects in folders with the same name share
-/// saves until then.
+/// Used when `conf.luau` sets no `id`; two projects in folders with the same name then share
+/// saves.
 fn project_id(project_dir: &Path) -> String {
     // `canonicalize` turns "." or "../game" into a path whose last part is the real folder name.
     let folder_name = project_dir

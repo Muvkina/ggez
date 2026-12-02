@@ -7,6 +7,7 @@ mod mesh;
 mod text;
 
 pub use canvas::LCanvas;
+pub(crate) use image::check_sample_count;
 pub use image::{LImage, LScreenImage};
 pub use mesh::LMesh;
 pub use text::LText;

@@ -32,3 +32,27 @@ pub(crate) fn conversion_error(value: &Value, target_type: &str) -> LuaError {
         message: None,
     }
 }
+
+/// Errors if `table` has a key that isn't in `allowed_keys`, naming the key and listing the
+/// allowed ones. Option tables use this so a typo like `titel` is an error instead of being
+/// silently ignored.
+pub(crate) fn reject_unknown_keys(
+    table: &Table,
+    allowed_keys: &[&str],
+    table_description: &str,
+) -> LuaResult<()> {
+    for pair in table.pairs::<Value, Value>() {
+        let (key, _) = pair?;
+        let key_text = match &key {
+            Value::String(key_string) => key_string.to_string_lossy(),
+            other_key => format!("{other_key:?}"),
+        };
+        if !allowed_keys.contains(&key_text.as_str()) {
+            return Err(LuaError::runtime(format!(
+                "unknown key '{key_text}' in {table_description} (expected {})",
+                allowed_keys.join(", ")
+            )));
+        }
+    }
+    Ok(())
+}

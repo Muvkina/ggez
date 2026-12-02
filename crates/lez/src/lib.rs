@@ -1,12 +1,14 @@
 //! lez: Luau scripting for ggez.
 //!
 //! - [`api`]: everything scripts can see, one module per feature.
+//! - [`conf`]: `conf.luau`, the settings read before the window opens.
 //! - [`values`]: by-value conversions (Color, Vec2, Rect, DrawParam, ...).
 //! - [`runtime`]: [`runtime::LuaGame`], which forwards ggez events to the script's hooks.
 //! - [`error`]: conversions between ggez and Lua errors.
 //! - [`require`]: Luau `require` over ggez's filesystem.
 
 pub mod api;
+pub mod conf;
 pub mod error;
 pub mod require;
 pub mod runtime;
