@@ -196,9 +196,13 @@ impl Canvas3d {
     }
 
     /// Resets the active mesh shader to the default.
+    ///
+    /// If any shader parameters were previously set with `set_shader_params`, these will also be
+    /// reset to the default of `None`.
     #[inline]
     pub fn set_default_shader(&mut self) {
         self.state.shader = default_shader();
+        self.state.params = None;
     }
 
     /// Sets the active sampler used to sample images.

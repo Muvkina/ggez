@@ -287,6 +287,10 @@ impl<'a> InternalCanvas3d<'a> {
     }
 
     pub fn draw_mesh(&mut self, mesh: &'a RenderedMesh3d, image: &Image, idx: usize) {
+        if mesh.ind_len == 0 {
+            return;
+        }
+
         self.update_pipeline(ShaderType3d::Draw);
 
         let (uniform_bind_group, _) = BindGroupBuilder::new()
@@ -327,7 +331,7 @@ impl<'a> InternalCanvas3d<'a> {
         instances: &'a InstanceArrayView3d,
         param: DrawParam3d,
     ) -> GameResult {
-        if instances.len == 0 {
+        if instances.len == 0 || mesh.ind_len == 0 {
             return Ok(());
         }
 
