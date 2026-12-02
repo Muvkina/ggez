@@ -55,5 +55,5 @@ skip-tree = []
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# skeptic fork used by doc_tests (see doc_tests/Cargo.toml).
-allow-git = ["https://github.com/Erk-/rust-skeptic.git"]
+# No git dependencies are allowed; everything comes from crates.io.
+allow-git = []

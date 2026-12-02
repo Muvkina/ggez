@@ -45,7 +45,7 @@ image = { version = "0.25", default-features = false, features = [
     "bmp",
     "jpeg",
 ] }
-rodio = { version = "0.22", optional = true, default-features = false, features = [
+rodio = { version = "0.23", optional = true, default-features = false, features = [
     "playback",
     "flac",
     "mp3",
@@ -82,8 +82,6 @@ rand = "0.10"
 keyframe = "1"
 keyframe_derive = "1"
 num-derive = "0.4"
-
-skeptic = { git = "https://github.com/Erk-/rust-skeptic.git", branch = "fix-rust-1-77" }
 getrandom = "0.4"
 
 [[example]]

@@ -30,9 +30,9 @@ pub struct AudioContext {
 impl AudioContext {
     /// Create new `AudioContext`.
     pub fn new(fs: &Filesystem) -> GameResult<Self> {
-        let stream = rodio::DeviceSinkBuilder::open_default_sink().map_err(|_e| {
-            GameError::AudioError(String::from(
-                "Could not initialize sound system using default output device (for some reason)",
+        let stream = rodio::DeviceSinkBuilder::open_default_sink().map_err(|device_error| {
+            GameError::AudioError(format!(
+                "Could not initialize sound system using default output device: {device_error}"
             ))
         })?;
         Ok(Self {

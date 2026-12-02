@@ -5,7 +5,7 @@ edition = "2021"
 publish = false
 
 [build-dependencies]
-skeptic = { git = "https://github.com/Erk-/rust-skeptic.git", branch = "fix-rust-1-77" }
+skeptic = "0.14"
 
 
 [dev-dependencies]
@@ -13,4 +13,4 @@ ggez = { path = "../crates/ggez" }
 
 rand = "0.10"
 oorandom = "11"
-skeptic = { git = "https://github.com/Erk-/rust-skeptic.git", branch = "fix-rust-1-77" }
+skeptic = "0.14"
