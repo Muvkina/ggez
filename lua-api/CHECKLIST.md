@@ -35,25 +35,25 @@ Last status update: 2026-12-02, checked against `crates/lez/src`.
 - [*] Script loading: `/main.luau` through ggez's `Filesystem`, chunk name `@/main.luau`
 - [*] CLI: `lez [project_folder]`
 - [*] `require` for multi-file games (`require.rs`, `VfsRequirer`): `./`, `../`, `init.luau` folder
-      modules, `.luaurc` aliases, `@self`; project files only, case-sensitive everywhere
+  modules, `.luaurc` aliases, `@self`; project files only, case-sensitive everywhere
 - [*] `conf.luau` read before the window opens (`conf.rs`); ggez's `conf.toml` turned off
 - [*] Global `ggez` table for functions and constants that don't need ctx (`api/globals.rs`)
 - [*] Optional hooks: a missing global is a no-op
 - [*] `lez::register(lua, filesystem)` entry point; `lua.sandbox(true)` is its last step
 - [*] ctx namespaces (`ctx.time`, `ctx.keyboard`, `ctx.mouse`, `ctx.window`, `ctx.graphics`,
-      `ctx.audio`, `ctx.fs`), each borrowing `Context` per call through `ContextHandle`
+  `ctx.audio`, `ctx.fs`), each borrowing `Context` per call through `ContextHandle`
 
 ## 1. Event hooks (`event::EventHandler`)
 
 - [*] P0 `setup(ctx)`: lez-only, once after the script loads
 - [*] P0 `update(ctx)`, `draw(ctx)`
 - [*] P0 `key_down_event(ctx, key_name, repeated)` / `key_up_event(ctx, key_name)`: physical key
-      names (`"KeyA"`); no logical key or modifiers yet
+  names (`"KeyA"`); no logical key or modifiers yet
 - [*] P0 `mouse_button_down_event` / `mouse_button_up_event(ctx, button, x, y)`: button name
-      (`"Left"` ... `"Forward"`, `"Button6"` to `"Button32"`)
+  (`"Left"` ... `"Forward"`, `"Button6"` to `"Button32"`)
 - [*] P1 `mouse_motion_event(ctx, x, y, dx, dy)`, `mouse_wheel_event(ctx, x, y)`
 - [*] P1 `text_input_event(ctx, text)`: lez-only, derived from key presses (control characters
-      filtered out)
+  filtered out)
 - [*] P1 `resize_event(ctx, width, height)`, `focus_event(ctx, gained)`
 - [*] P1 `suspend_event(ctx)` / `resume_event(ctx)`: iOS, Android and web only
 - [*] P1 `quit_event(ctx)`: return `true` to cancel; no automatic Escape-to-quit
@@ -74,13 +74,13 @@ Last status update: 2026-12-02, checked against `crates/lez/src`.
 - [*] P0 `delta()` (seconds), `fps()`
 - [*] P1 `check_update_time(target_fps)`
 - [*] P1 `average_delta()`, `time_since_start()` (seconds), `ticks()`
-- [ ] P2 `remaining_update_time()`. Deferred: niche; add when someone needs it.
+- [*] P2 `remaining_update_time()`. Deferred: niche; add when someone needs it.
 - [ ] Skip: `tick`, `sleep`, `yield_now`, `new`
 
 ## 4. Keyboard (`ctx.keyboard`)
 
 - [*] P0 `is_down(key)`, `is_just_pressed(key)`, `is_just_released(key)`: physical keys by winit
-      `KeyCode` name
+  `KeyCode` name
 - [*] P1 `is_modifier_down("Shift" | "Control" | "Alt" | "Meta")` (winit 0.31 renamed Super to Meta)
 - [ ] P1 logical keys (`winit::keyboard::Key`): `is_logical_down(...)` and friends. Deferred:
       a fiddly mapping, and PLAN Phase 1 step 5 (`InputEvent`) may change how keys arrive.
@@ -96,7 +96,7 @@ Last status update: 2026-12-02, checked against `crates/lez/src`.
 - [*] P2 `set_cursor(name)`: winit `CursorIcon` names
 - [*] P1 `delta()` -> dx, dy
 - [*] P1 getters: `is_visible()`, `is_grabbed()`, `cursor()`
-- [ ] P2 `raw_delta()`. Deferred: `raw_mouse_motion_event` covers it; add if needed.
+- [*] P2 `raw_delta()`. Deferred: `raw_mouse_motion_event` covers it; add if needed.
 - [ ] Skip: `handle_move`, `handle_motion`, `reset_delta`, `save_mouse_state`, `last_delta`
 
 ## 6. Gamepad (`ctx.gamepad`) (P2)
@@ -104,7 +104,7 @@ Last status update: 2026-12-02, checked against `crates/lez/src`.
 Deferred until after PLAN Phase 1 step 5: gamepad IDs need a design, and the host-neutral
 `InputEvent` rework changes how gamepad events arrive, so bind it once on the new path.
 
-- [ ] Gamepad ID <-> Lua integer mapping (gilrs `GamepadId` is opaque)
+- [ ] Gamepad ID <-> Lua integer mapping (gilrs `GamepadId` is opaque) we can do a Hashmap in LuaGame
 - [ ] `list()` -> array of IDs
 - [ ] `is_down(id, button)`, `axis(id, axis)`
 - [ ] Hooks in section 1
@@ -127,7 +127,7 @@ Deferred until after PLAN Phase 1 step 5: gamepad IDs need a design, and the hos
 - [*] P1 `new_image_canvas(image, clear_color?)`: render to texture
 - [*] P2 `new_screen_image_canvas`, `new_msaa_canvas`, `new_screen_msaa_canvas`
 - [*] P0 `draw(drawable, param?)`: Image, Mesh, Text, and Lua tables with a `draw(self, canvas,
-      param)` method
+param)` method
 - [*] P0 `finish(ctx)`: consumes the canvas; a second call errors
 - [*] P1 `set_screen_coordinates(rect)` / `screen_coordinates()` (zero or non-finite size errors)
 - [*] P1 `set_scissor_rect(rect)` / `scissor_rect()` / `set_default_scissor_rect()`
@@ -149,16 +149,16 @@ Deferred until after PLAN Phase 1 step 5: gamepad IDs need a design, and the hos
 
 - [*] P0 `x`, `y` or `dest`, `rotation`, `scale` (number or Vec2), `offset`, `color`
 - [*] P1 `src` (Rect in UV space; see `image:uv_rect`), `z`
-- [*] P1 `dest_rect`: ggez's meaning (x/y position, w/h *scale*); errors if combined with
-      `x`/`y`/`dest`/`scale`
+- [*] P1 `dest_rect`: ggez's meaning (x/y position, w/h _scale_); errors if combined with
+  `x`/`y`/`dest`/`scale`
 - [ ] P2 `transform` (matrix). Deferred: needs the matrix value type from the 3D bindings.
 
 ## 10. Value types (`values/`)
 
 - [*] P0 `Color { r, g, b, a? }` (0..1), argument and return value; hex through
-      `ggez.color_from_hex`
+  `ggez.color_from_hex`
 - [*] P0 named colors `ggez.Color.WHITE`, `BLACK`, `RED`, `GREEN`, `BLUE`, `CYAN`, `MAGENTA`,
-      `YELLOW` (read-only tables)
+  `YELLOW` (read-only tables)
 - [*] P0 `Vec2 { x, y }`, `Vec3 { x, y, z? }`, `Rect { x, y, w, h }`
 - [*] P0 `DrawMode`: `"fill"`, `"line"`, or a stroke width number
 - [*] P1 `ggez.json_encode(value, pretty?)` / `ggez.json_decode(text)`
@@ -174,7 +174,7 @@ Deferred until after PLAN Phase 1 step 5: gamepad IDs need a design, and the hos
 - [*] P1 `uv_rect(x, y, width, height)` -> x, y, w, h (sprite sheets)
 - [*] P1 `new_canvas_image(width, height, samples?)`: fixed-size render target
 - [*] P2 `new_screen_image(width_fraction?, height_fraction?, samples?)` and
-      `ScreenImage:image(ctx)`
+  `ScreenImage:image(ctx)`
 - [*] P1 `new_image_from_color(width, height, color?)` (size checked)
 - [*] P1 `new_image_from_bytes(bytes)` (encoded PNG etc. in a Lua string)
 - [ ] P2 `from_pixels`, `to_pixels(ctx)`, `encode(ctx, format, path)` (screenshots). Deferred:
@@ -200,7 +200,7 @@ Deferred until after PLAN Phase 1 step 5: gamepad IDs need a design, and the hos
 - [*] P1 `add(fragment)`, `clear()`, `contents()`
 - [*] P1 fragments: a string or `{ text, font?, scale?, color? }` (unknown keys error)
 - [*] P1 `set_bounds(width, height)`, `set_wrap(bool)`, `set_layout(horizontal, vertical?)`
-      with `"Begin" | "Middle" | "End"`
+  with `"Begin" | "Middle" | "End"`
 - [*] P1 `ctx.graphics:load_font(name, path)`
 - [ ] P2 `glyph_positions(ctx)`. Deferred: niche.
 
@@ -220,7 +220,7 @@ Shaders are deferred until after PLAN Phase 1 step 8, and need the dynamic-unifo
 - [ ] `ShaderBuilder` from WGSL source or paths -> `Shader` userdata
 - [ ] Shader parameters: needs a design for dynamic uniforms (fixed layout or a Lua schema)
 - [~] `Sampler`: the `"Nearest"` / `"Linear"` presets are done (section 8); custom clamp and
-      wrap modes aren't. Deferred: add when someone needs repeating textures.
+  wrap modes aren't. Deferred: add when someone needs repeating textures.
 - [*] `BlendMode` names (section 8)
 
 ## 16. Audio (`ctx.audio`)
@@ -239,7 +239,7 @@ Shaders are deferred until after PLAN Phase 1 step 8, and need the dynamic-unifo
 ## 17. Filesystem (`ctx.fs`)
 
 - [*] P1 `read(path)` (bytes as a string), `write(path, contents)`, `append(path, contents)`;
-      writes create parent folders
+  writes create parent folders
 - [*] P1 `exists`, `is_file`, `is_dir`, `read_dir` (sorted; errors on a missing folder)
 - [*] P1 `create_dir`, `delete`, `delete_dir` (refuses `/`)
 - [*] Per-project save folder (`lez-<id>`); project files are searched first and are read-only
@@ -249,7 +249,7 @@ Shaders are deferred until after PLAN Phase 1 step 8, and need the dynamic-unifo
 ## 18. Conf (`conf.luau`)
 
 - [*] P1 `id`, `window` (`title`, `icon`, `vsync`, `samples`, `srgb`), `mode` (same table as
-      `set_mode`), `backend`
+  `set_mode`), `backend`
 - [ ] Skip: `Has`/`HasMut` traits, custom context types, `event::run` generics
 
 ## 19. Later phases (see PLAN.md)

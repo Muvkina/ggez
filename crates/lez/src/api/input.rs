@@ -61,6 +61,13 @@ impl UserData for MouseApi {
                 (delta.x, delta.y)
             })
         });
+        // Raw movement since the last frame: `local dx, dy = ctx.mouse:delta()`.
+        methods.add_method("raw_delta", |_lua, this, ()| {
+            this.0.with(|ctx| {
+                let delta = ctx.mouse.raw_delta();
+                (delta.x, delta.y)
+            })
+        });
         methods.add_method("is_visible", |_lua, this, ()| {
             this.0.with(|ctx| !ctx.mouse.cursor_hidden())
         });

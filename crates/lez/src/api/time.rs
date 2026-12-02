@@ -32,6 +32,10 @@ impl UserData for TimeApi {
             this.0
                 .with_mut(|ctx| ctx.time.check_update_time(target_fps))
         });
+        methods.add_method("remaining_update_time", |_lua, this, ()| {
+            this.0
+                .with(|ctx| ctx.time.remaining_update_time().as_secs_f64())
+        });
     }
 }
 

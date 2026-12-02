@@ -12,7 +12,7 @@
 use ggez::conf::{Backend, Conf, NumSamples, WindowSetup};
 use ggez::filesystem::Filesystem;
 use ggez::{GameError, GameResult};
-use mlua::{Error as LuaError, Lua, Result as LuaResult, Table, Value};
+use mlua::{Error as LuaError, IntoLua, Lua, Result as LuaResult, Table, Value};
 
 use crate::api::graphics::check_sample_count;
 use crate::error::game_err;

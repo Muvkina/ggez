@@ -528,6 +528,7 @@ declare extern type Time with
     function time_since_start(self): number
     -- Frames since the game started.
     function ticks(self): number
+    function remaining_update_time(self): number
 end
 
 -- ctx.keyboard: physical keys, named by winit KeyCode (layout-independent).
@@ -554,6 +555,8 @@ declare extern type Mouse with
     function set_position(self, x: number, y: number): ()
     -- Movement since the last frame. Returns dx, dy.
     function delta(self): (number, number)
+    -- Raw movement since the last frame. Returns dx, dy.
+    function raw_delta(self): (number, number)
     function is_visible(self): boolean
     function is_grabbed(self): boolean
     function cursor(self): CursorName
