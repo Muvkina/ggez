@@ -600,6 +600,27 @@ impl ZipFS {
             index,
         })
     }
+
+    /// Zip archives have no real folders, only entry names like `lib/vector.luau`, so a folder
+    /// exists if any entry's name starts with the folder's name and a `/`. The root exists if
+    /// the archive has any entries.
+    fn is_folder(&self, path: &Path) -> bool {
+        sanitize_path_for_zip(path).is_some_and(|sanitized_path| {
+            let folder_prefix = zip_folder_prefix(&sanitized_path);
+            self.index
+                .iter()
+                .any(|entry_name| entry_name.starts_with(&folder_prefix))
+        })
+    }
+}
+
+/// The entry-name prefix for everything inside a folder: `"lib/"` for `lib`, `""` for the root.
+fn zip_folder_prefix(sanitized_path: &str) -> String {
+    if sanitized_path.is_empty() {
+        String::new()
+    } else {
+        format!("{sanitized_path}/")
+    }
 }
 
 /// A wrapper to contain a zipfile so we can implement
@@ -756,40 +777,54 @@ impl VFS for ZipFS {
 
     fn exists(&self, path: &Path) -> bool {
         let mut archive = self.archive.lock().unwrap();
-        if let Ok(path) = convenient_path_to_str(path) {
-            archive_get_by_name(&mut archive, path).is_ok()
-        } else {
-            false
-        }
+        let is_file = convenient_path_to_str(path)
+            .is_ok_and(|path_text| archive_get_by_name(&mut archive, path_text).is_ok());
+        is_file || self.is_folder(path)
     }
 
     fn metadata(&self, path: &Path) -> GameResult<Box<dyn VMetadata>> {
-        let path = convenient_path_to_str(path)?;
+        let path_text = convenient_path_to_str(path)?;
         let mut archive = self.archive.lock().unwrap();
-        match ZipMetadata::new(path, &mut archive) {
-            None => Err(GameError::FilesystemError(format!(
-                "Metadata not found in zip file for {path}"
-            ))),
+        match ZipMetadata::new(path_text, &mut archive) {
             Some(md) => Ok(Box::new(md) as Box<dyn VMetadata>),
+            None if self.is_folder(path) => Ok(Box::new(ZipMetadata {
+                len: 0,
+                is_dir: true,
+                is_file: false,
+            }) as Box<dyn VMetadata>),
+            None => Err(GameError::FilesystemError(format!(
+                "Metadata not found in zip file for {path_text}"
+            ))),
         }
     }
 
-    #[allow(clippy::needless_collect)]
-    /// Zip files don't have real directories, so we (incorrectly) hack it by
-    /// just looking for a path prefix for now.
+    /// Zip files don't have real directories, so the direct children of a folder are worked
+    /// out from entry names: `lib/vector/init.luau` makes `vector` a child folder of `lib`.
     fn read_dir(&self, path: &Path, dst: &mut Vec<PathBuf>) -> GameResult<()> {
-        let path = sanitize_path_for_zip(path).ok_or_else(|| {
+        let sanitized_path = sanitize_path_for_zip(path).ok_or_else(|| {
             let errmessage = format!("Invalid path format for resource: {path:?}");
             GameError::FilesystemError(errmessage)
-        })? + "/";
+        })?;
+        let folder_prefix = zip_folder_prefix(&sanitized_path);
 
-        dst.extend(
-            self.index
-                .iter()
-                .filter(|&s| s.starts_with(&path) && s != &path)
-                .map(|s| PathBuf::from("/").join(s)),
-        );
-
+        let mut children: Vec<PathBuf> = Vec::new();
+        for entry_name in &self.index {
+            let Some(rest_of_name) = entry_name.strip_prefix(&folder_prefix) else {
+                continue;
+            };
+            let Some(child_name) = rest_of_name
+                .split('/')
+                .next()
+                .filter(|name| !name.is_empty())
+            else {
+                continue;
+            };
+            let child_path = PathBuf::from("/").join(format!("{folder_prefix}{child_name}"));
+            if !children.contains(&child_path) {
+                children.push(child_path);
+            }
+        }
+        dst.extend(children);
         Ok(())
     }
 
@@ -836,6 +871,58 @@ mod tests {
 
         let p = path::Path::new("");
         assert!(sanitize_path(p).is_none());
+    }
+
+    /// A zip with `main.luau`, `lib/counter.luau` and `lib/vector/init.luau`, built in memory.
+    fn zip_with_nested_folders() -> ZipFS {
+        use std::io::Write;
+        let mut zip_writer = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
+        for entry_name in ["main.luau", "lib/counter.luau", "lib/vector/init.luau"] {
+            zip_writer
+                .start_file(entry_name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip_writer.write_all(b"return {}").unwrap();
+        }
+        let zip_bytes = zip_writer.finish().unwrap().into_inner();
+        ZipFS::from_read(io::Cursor::new(zip_bytes)).unwrap()
+    }
+
+    #[test]
+    fn headless_test_zip_folders() {
+        let zipfs = zip_with_nested_folders();
+        for folder in ["/", "/lib", "/lib/vector"] {
+            let metadata = zipfs.metadata(Path::new(folder)).unwrap();
+            assert!(metadata.is_dir() && !metadata.is_file(), "{folder}");
+            assert!(zipfs.exists(Path::new(folder)), "{folder}");
+        }
+        assert!(zipfs
+            .metadata(Path::new("/lib/counter.luau"))
+            .unwrap()
+            .is_file());
+        // "/li" is a prefix of "lib/" but not a folder.
+        assert!(!zipfs.exists(Path::new("/li")));
+    }
+
+    #[test]
+    fn headless_test_zip_read_dir_lists_direct_children() {
+        let zipfs = zip_with_nested_folders();
+        let mut root_entries = Vec::new();
+        zipfs.read_dir(Path::new("/"), &mut root_entries).unwrap();
+        root_entries.sort();
+        assert_eq!(
+            root_entries,
+            [PathBuf::from("/lib"), PathBuf::from("/main.luau")]
+        );
+        let mut lib_entries = Vec::new();
+        zipfs.read_dir(Path::new("/lib"), &mut lib_entries).unwrap();
+        lib_entries.sort();
+        assert_eq!(
+            lib_entries,
+            [
+                PathBuf::from("/lib/counter.luau"),
+                PathBuf::from("/lib/vector")
+            ]
+        );
     }
 
     #[test]

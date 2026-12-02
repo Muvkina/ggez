@@ -315,6 +315,77 @@ impl Filesystem {
             .unwrap_or(false)
     }
 
+    /// True if `root` is the user data or config folder, where the game's own writes go.
+    fn is_user_root(&self, root: &dyn VFS) -> bool {
+        root.to_path_buf().is_some_and(|root_path| {
+            root_path == self.user_data_dir || root_path == self.user_config_dir
+        })
+    }
+
+    /// Runs `visit` on every root except the user data and config folders, in search order,
+    /// and returns the first `Some` it produces.
+    fn find_in_resource_roots<Found>(
+        &self,
+        mut visit: impl FnMut(&dyn VFS) -> Option<Found>,
+    ) -> Option<Found> {
+        self.vfs()
+            .roots()
+            .iter()
+            .filter(|root| !self.is_user_root(root.as_ref()))
+            .find_map(|root| visit(root.as_ref()))
+    }
+
+    /// Like [`is_file`](Self::is_file), but only searches the game's own files: added resource
+    /// paths, the resources folder and zips. Files the game wrote to the user folders are
+    /// ignored, so saved data can't stand in for game code or assets.
+    pub fn is_resource_file<P: AsRef<path::Path>>(&self, path: P) -> bool {
+        self.find_in_resource_roots(|root| {
+            root.metadata(path.as_ref())
+                .is_ok_and(|metadata| metadata.is_file())
+                .then_some(())
+        })
+        .is_some()
+    }
+
+    /// Like [`is_dir`](Self::is_dir), but only searches the game's own files (see
+    /// [`is_resource_file`](Self::is_resource_file)).
+    pub fn is_resource_dir<P: AsRef<path::Path>>(&self, path: P) -> bool {
+        self.find_in_resource_roots(|root| {
+            root.metadata(path.as_ref())
+                .is_ok_and(|metadata| metadata.is_dir())
+                .then_some(())
+        })
+        .is_some()
+    }
+
+    /// Like [`read`](Self::read), but only searches the game's own files (see
+    /// [`is_resource_file`](Self::is_resource_file)).
+    pub fn read_resource<P: AsRef<path::Path>>(&self, path: P) -> GameResult<Vec<u8>> {
+        let path = path.as_ref();
+        let mut file = self
+            .find_in_resource_roots(|root| root.open(path).ok())
+            .ok_or_else(|| GameError::ResourceNotFound(path.display().to_string(), Vec::new()))?;
+        let mut contents = Vec::new();
+        let _ = file.read_to_end(&mut contents)?;
+        Ok(contents)
+    }
+
+    /// Like [`read_dir`](Self::read_dir), but only lists the game's own files (see
+    /// [`is_resource_file`](Self::is_resource_file)).
+    pub fn read_resource_dir<P: AsRef<path::Path>>(
+        &self,
+        path: P,
+    ) -> GameResult<Vec<path::PathBuf>> {
+        let mut paths = Vec::new();
+        for root in self.vfs().roots() {
+            if !self.is_user_root(root.as_ref()) {
+                // Like the overlay's `read_dir`: a root without this folder adds nothing.
+                let _ = root.read_dir(path.as_ref(), &mut paths);
+            }
+        }
+        Ok(paths)
+    }
+
     /// Returns a list of all files and directories in the resource directory,
     /// in no particular order.
     ///

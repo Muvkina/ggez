@@ -12,6 +12,10 @@
 //! names a chunk `@/some/path` (through `loadstring`) load any file outside the sandbox.
 //!
 //! Paths here are virtual: they start with `/`, use `/` on every OS, and never go above `/`.
+//!
+//! Modules come only from the game's own files (ggez's `*_resource*` methods): files a game
+//! writes to its save folder are never loaded as code. Paths are case-sensitive on every OS,
+//! matching zips and Linux, so a project that runs on a Mac runs everywhere.
 
 use std::io::Result as IoResult;
 
@@ -27,6 +31,10 @@ const CONFIG_FILE_NAMES: [&str; 2] = [".luaurc", ".config.luau"];
 
 /// Chunk names start with this; Luau only allows `require` from chunks named this way.
 const CHUNK_PREFIX: char = '@';
+
+/// The script every project starts from. The runner loads it directly, so `require` refuses
+/// it: requiring it from a module would run it a second time.
+pub const MAIN_SCRIPT_PATH: &str = "/main.luau";
 
 /// Resolves and loads Luau modules through ggez's `Filesystem`.
 ///
@@ -51,6 +59,38 @@ impl VfsRequirer {
         }
     }
 
+    /// True if `path` is one of the game's own files, spelled exactly as on disk.
+    fn is_module_file(&self, path: &str) -> bool {
+        self.filesystem.is_resource_file(path) && self.exists_with_exact_case(path)
+    }
+
+    /// True if `path` is one of the game's own folders, spelled exactly as on disk.
+    fn is_module_folder(&self, path: &str) -> bool {
+        self.filesystem.is_resource_dir(path) && self.exists_with_exact_case(path)
+    }
+
+    /// Checks each segment of `path` against its folder's real entries.
+    ///
+    /// On case-insensitive disks (macOS and Windows by default), `/Player.luau` also finds
+    /// `player.luau`. Accepting that would load one file as two modules (the cache key is the
+    /// spelling) and break on case-sensitive targets (zips, Linux).
+    fn exists_with_exact_case(&self, path: &str) -> bool {
+        let mut folder_path = "/".to_owned();
+        for segment in path.split('/').filter(|segment| !segment.is_empty()) {
+            let Ok(folder_entries) = self.filesystem.read_resource_dir(&folder_path) else {
+                return false;
+            };
+            let segment_listed = folder_entries
+                .iter()
+                .any(|entry_path| entry_path.file_name().is_some_and(|name| name == segment));
+            if !segment_listed {
+                return false;
+            }
+            folder_path = join_path(&folder_path, segment);
+        }
+        true
+    }
+
     /// Finds the module file for `module_path`: `<path>.luau`, `<path>.lua`, or an `init` file
     /// inside a folder of that name.
     ///
@@ -59,7 +99,7 @@ impl VfsRequirer {
     fn find_module_file(&self, module_path: &str) -> Result<Option<String>, NavigateError> {
         let mut found_file: Option<String> = None;
         let mut consider = |candidate: String| -> Result<(), NavigateError> {
-            if self.filesystem.is_file(&candidate) && found_file.replace(candidate).is_some() {
+            if self.is_module_file(&candidate) && found_file.replace(candidate).is_some() {
                 return Err(NavigateError::Ambiguous);
             }
             Ok(())
@@ -71,7 +111,7 @@ impl VfsRequirer {
                 consider(format!("{module_path}.{extension}"))?;
             }
         }
-        if self.filesystem.is_dir(module_path) {
+        if self.is_module_folder(module_path) {
             for extension in MODULE_EXTENSIONS {
                 consider(join_path(module_path, &format!("init.{extension}")))?;
             }
@@ -98,6 +138,7 @@ impl Require for VfsRequirer {
     fn reset(&mut self, chunk_name: &str) -> Result<(), NavigateError> {
         let chunk_path = chunk_name
             .strip_prefix(CHUNK_PREFIX)
+            .map(strip_line_suffix)
             .and_then(normalize_path)
             .ok_or(NavigateError::NotFound)?;
         // Luau navigates from the requiring *module*, not its file: `/player.luau` is the
@@ -105,10 +146,7 @@ impl Require for VfsRequirer {
         // (so `@self/helpers` finds `/lib/vector/helpers.luau`). The file doesn't have to
         // exist: a chunk named after an unsaved file (e.g. in the editor) can still require
         // its neighbours.
-        self.module_file = self
-            .filesystem
-            .is_file(&chunk_path)
-            .then(|| chunk_path.clone());
+        self.module_file = self.is_module_file(&chunk_path).then(|| chunk_path.clone());
         self.current_path = module_path_for_file(&chunk_path);
         Ok(())
     }
@@ -145,20 +183,19 @@ impl Require for VfsRequirer {
     }
 
     fn has_config(&self) -> bool {
-        self.filesystem.is_dir(&self.current_path)
-            && CONFIG_FILE_NAMES.iter().any(|config_name| {
-                self.filesystem
-                    .is_file(join_path(&self.current_path, config_name))
-            })
+        self.is_module_folder(&self.current_path)
+            && CONFIG_FILE_NAMES
+                .iter()
+                .any(|config_name| self.is_module_file(&join_path(&self.current_path, config_name)))
     }
 
     fn config(&self) -> IoResult<Vec<u8>> {
         for config_name in CONFIG_FILE_NAMES {
             let config_path = join_path(&self.current_path, config_name);
-            if self.filesystem.is_file(&config_path) {
+            if self.is_module_file(&config_path) {
                 return self
                     .filesystem
-                    .read(&config_path)
+                    .read_resource(&config_path)
                     .map_err(std::io::Error::other);
             }
         }
@@ -170,9 +207,17 @@ impl Require for VfsRequirer {
             .module_file
             .as_deref()
             .ok_or_else(|| LuaError::runtime("require: no module at the current path"))?;
-        let source = self.filesystem.read(module_file).map_err(|error| {
-            LuaError::runtime(format!("could not read '{module_file}': {error}"))
-        })?;
+        if module_file == MAIN_SCRIPT_PATH {
+            return Err(LuaError::runtime(format!(
+                "{MAIN_SCRIPT_PATH} is the entry script and can't be required; move shared code into its own module"
+            )));
+        }
+        let source = self
+            .filesystem
+            .read_resource(module_file)
+            .map_err(|error| {
+                LuaError::runtime(format!("could not read '{module_file}': {error}"))
+            })?;
         lua.load(source)
             .set_name(chunk_name_for(module_file))
             .into_function()
@@ -185,14 +230,18 @@ pub fn chunk_name_for(virtual_path: &str) -> String {
     format!("{CHUNK_PREFIX}{virtual_path}")
 }
 
-/// Cleans up a virtual path: removes empty and `.` segments, applies `..` (stopping at `/`),
-/// and drops a trailing `:<line>` that Luau adds to some chunk names. `None` if the path
-/// doesn't start with `/`.
-fn normalize_path(path: &str) -> Option<String> {
-    let path = match path.rsplit_once(':') {
+/// Drops a trailing `:<line>` that Luau adds to some chunk names. Only for chunk names: real
+/// file and folder names may contain `:<number>`.
+fn strip_line_suffix(chunk_path: &str) -> &str {
+    match chunk_path.rsplit_once(':') {
         Some((path_part, line)) if line.parse::<u32>().is_ok() => path_part,
-        _ => path,
-    };
+        _ => chunk_path,
+    }
+}
+
+/// Cleans up a virtual path: removes empty and `.` segments and applies `..` (stopping at
+/// `/`). `None` if the path doesn't start with `/`.
+fn normalize_path(path: &str) -> Option<String> {
     let relative_part = path.strip_prefix('/')?;
     let mut segments: Vec<&str> = Vec::new();
     for segment in relative_part.split('/') {
@@ -253,7 +302,9 @@ mod tests {
         assert_eq!(normalize_path("/lib/./vector//").unwrap(), "/lib/vector");
         assert_eq!(normalize_path("/lib/../player").unwrap(), "/player");
         assert_eq!(normalize_path("/../../outside").unwrap(), "/outside");
-        assert_eq!(normalize_path("/main.luau:12").unwrap(), "/main.luau");
+        assert_eq!(normalize_path("/levels:2").unwrap(), "/levels:2");
+        assert_eq!(strip_line_suffix("/main.luau:12"), "/main.luau");
+        assert_eq!(strip_line_suffix("/main.luau"), "/main.luau");
         assert!(normalize_path("relative/path").is_none());
     }
 
@@ -299,21 +350,60 @@ mod tests {
         assert!(same_table);
     }
 
+    /// Runs `code` as `/main.luau` and returns the first line of its error message.
+    fn first_error_line(lua: &Lua, code: &str) -> String {
+        let error = run_as_main::<mlua::Value>(lua, code).expect_err(code);
+        error
+            .to_string()
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
     #[test]
-    fn missing_ambiguous_and_escaping_modules_are_errors() {
+    fn missing_and_ambiguous_modules_are_errors() {
         let lua = lua_with_fixtures();
-        for code in [
-            r#"return require("./missing")"#,
-            r#"return require("./ambiguous")"#,
-            r#"return require("./folder_without_init")"#,
-            // Above the root: stops at "/", where there's no "etc" module.
-            r#"return require("../../etc/passwd")"#,
-        ] {
-            assert!(
-                run_as_main::<mlua::Value>(&lua, code).is_err(),
-                "expected an error for {code}"
-            );
-        }
+        assert!(
+            first_error_line(&lua, r#"return require("./missing")"#)
+                .contains(r#"could not resolve child component "missing""#)
+        );
+        assert!(first_error_line(&lua, r#"return require("./ambiguous")"#).contains("(ambiguous)"));
+        assert!(
+            first_error_line(&lua, r#"return require("./folder_without_init")"#)
+                .contains("no module present at resolved path")
+        );
+    }
+
+    #[test]
+    fn require_cannot_leave_the_root() {
+        let lua = lua_with_fixtures();
+        // From /main.luau, "../" is already the root's parent: navigation must stop there
+        // rather than reaching the real disk.
+        assert!(
+            first_error_line(&lua, r#"return require("../../etc/passwd")"#)
+                .contains("could not get parent of requiring context")
+        );
+    }
+
+    #[test]
+    fn module_paths_are_case_sensitive() {
+        let lua = lua_with_fixtures();
+        // On macOS the disk would find player.luau; require must not.
+        assert!(
+            first_error_line(&lua, r#"return require("./Player")"#)
+                .contains(r#"could not resolve child component "Player""#)
+        );
+    }
+
+    #[test]
+    fn the_main_script_cannot_be_required() {
+        let lua = lua_with_fixtures();
+        // lib/uses_main.luau requires "../main".
+        assert!(
+            first_error_line(&lua, r#"return require("./lib/uses_main")"#)
+                .contains("/main.luau is the entry script and can't be required")
+        );
     }
 
     #[test]
@@ -324,7 +414,12 @@ mod tests {
             .set_name("not_a_path")
             .eval::<mlua::Value>()
             .unwrap_err();
-        assert!(error.to_string().contains("require"), "{error}");
+        assert!(
+            error
+                .to_string()
+                .contains("require is not supported in this context"),
+            "{error}"
+        );
     }
 
     #[test]

@@ -5,7 +5,7 @@ use ggez::{ContextBuilder, GameError, GameResult, event};
 use lez::{
     error::{describe_error, game_err},
     register,
-    require::chunk_name_for,
+    require::{MAIN_SCRIPT_PATH, chunk_name_for},
     runtime::LuaGame,
 };
 use mlua::Lua;
@@ -13,9 +13,6 @@ use mlua::Lua;
 /// Project used when no folder is given on the command line.
 /// `CARGO_MANIFEST_DIR` is baked in at compile time, so this works from any working directory.
 const DEFAULT_PROJECT_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/hello");
-
-/// The script every project starts from, as a path in ggez's filesystem.
-const MAIN_SCRIPT_PATH: &str = "/main.luau";
 
 pub fn main() {
     // Errors before the event loop starts (missing project, script errors at load time or in
