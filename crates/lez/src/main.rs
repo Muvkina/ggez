@@ -2,7 +2,7 @@
 use std::path::PathBuf;
 
 use ggez::{ContextBuilder, GameError, GameResult, event};
-use lez::{convert::game_err, register, runner::LuaGame};
+use lez::{error::game_err, register, runtime::LuaGame};
 use mlua::Lua;
 
 /// Project used when no folder is given on the command line.

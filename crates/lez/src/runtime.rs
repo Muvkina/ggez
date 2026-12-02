@@ -1,15 +1,27 @@
+//! `LuaGame`: the ggez `EventHandler` that forwards events to the script's hook functions.
+
 use ggez::input::keyboard::KeyInput;
 use ggez::winit::keyboard::PhysicalKey;
 use ggez::{Context, GameResult, event::EventHandler};
 use mlua::{Function, IntoLuaMulti, Lua, LuaSerdeExt, MultiValue, Value};
 
-use crate::convert::game_err;
+use crate::error::game_err;
 
+/// Runs a loaded script: each ggez event calls the global Lua function of the same name.
 pub struct LuaGame {
+    /// The Lua state, with the API registered and the script already executed.
     pub lua: Lua,
 }
 
 impl LuaGame {
+    /// Calls the global hook `hook_name` as `hook(ctx, ...hook_args)`. A missing hook is a no-op.
+    ///
+    /// `ctx` is lent to Lua only for the duration of the call (`lua.scope`), so a script can't
+    /// keep it around after the hook returns.
+    ///
+    /// # Errors
+    ///
+    /// Returns the Lua error, converted to a `GameError`, if the hook raises one.
     pub fn call_hook(
         &self,
         ctx: &mut Context,
@@ -22,13 +34,12 @@ impl LuaGame {
             .get::<Option<Function>>(hook_name)
             .map_err(game_err)?;
         let Some(hook_function) = hook_function else {
-            return Ok(()); // hook not defined -> no-op
+            return Ok(());
         };
         let extra_args = hook_args.into_lua_multi(&self.lua).map_err(game_err)?;
         self.lua
             .scope(|scope| {
                 let ctx_userdata = scope.create_any_userdata_ref_mut(ctx)?;
-                // call as hook(ctx, ...extra_args)
                 let mut all_args = MultiValue::new();
                 all_args.push_back(Value::UserData(ctx_userdata));
                 all_args.extend(extra_args);
