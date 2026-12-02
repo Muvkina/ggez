@@ -31,8 +31,7 @@ impl ggez::event::EventHandler for State {
 fn main() {
     let state = State {};
     let cb = ggez::ContextBuilder::new("generative_art", "awesome_person");
-    let (ctx, event_loop) = cb.build().unwrap();
-    event::run(ctx, event_loop, state);
+    event::run(cb, move |_ctx| Ok(state)).unwrap();
 }
 ```
 
@@ -221,11 +220,8 @@ fn main() {
     ));
     let state = State { shapes: shapes };
     let c = conf::Conf::new();
-    let (ctx, event_loop) = ContextBuilder::new("generative_art", "awesome_person")
-        .default_conf(c)
-        .build()
-        .unwrap();
-    event::run(ctx, event_loop, state);
+    let builder = ContextBuilder::new("generative_art", "awesome_person").default_conf(c);
+    event::run(builder, move |_ctx| Ok(state)).unwrap();
 }
 ```
 We're using `Vec.push` to add 2 new values to our `Vec`.

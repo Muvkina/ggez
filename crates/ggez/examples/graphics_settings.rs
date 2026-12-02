@@ -167,7 +167,7 @@ impl event::EventHandler for MainState {
                 let new_rect = graphics::Rect::new(0.0, 0.0, w * self.zoom, h * self.zoom);
                 self.screen_coords = new_rect;
             }
-            Key::Named(NamedKey::Space) => {
+            Key::Character(character) if character == " " => {
                 self.window_settings.resize_projection = !self.window_settings.resize_projection;
                 println!(
                     "Resizing the projection on window resize is now: {}",
@@ -234,9 +234,9 @@ pub fn main() -> GameResult {
         .backend(backend)
         .add_resource_path(resource_dir);
 
-    let (mut ctx, events_loop) = cb.build()?;
-
-    print_help();
-    let state = MainState::new(&mut ctx)?;
-    event::run(ctx, events_loop, state)
+    event::run(cb, move |ctx| {
+        print_help();
+        let state = MainState::new(ctx)?;
+        Ok(state)
+    })
 }

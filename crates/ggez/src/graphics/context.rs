@@ -21,7 +21,13 @@ use crate::{
 };
 use glyph_brush::FontId;
 use std::{collections::HashMap, path::Path, sync::Arc};
-use winit::dpi::{self, PhysicalPosition};
+use winit::{
+    dpi::{self, PhysicalPosition},
+    event_loop::ActiveEventLoop,
+    icon::{Icon, RgbaIcon},
+    monitor::Fullscreen,
+    window::{Window, WindowAttributes},
+};
 
 pub(crate) struct FrameContext {
     pub cmd: wgpu::CommandEncoder,
@@ -45,7 +51,9 @@ pub struct GraphicsContext {
     pub(crate) wgpu: Arc<WgpuContext>,
 
     pub(crate) surface: wgpu::Surface<'static>,
-    pub(crate) window: Arc<winit::window::Window>,
+    // winit 0.31's windows are trait objects (`Box<dyn Window>` from `create_window`); an `Arc`
+    // lets the wgpu surface share it.
+    pub(crate) window: Arc<dyn Window>,
     pub(crate) surface_config: wgpu::SurfaceConfiguration,
 
     pub(crate) bind_group_cache: BindGroupCache,
@@ -86,10 +94,12 @@ pub struct GraphicsContext {
 }
 
 impl GraphicsContext {
-    /// Create a new graphics context
+    /// Creates the window and the graphics context. winit only allows creating windows while
+    /// its event loop runs, so this is called from `ApplicationHandler::can_create_surfaces`
+    /// (`event::run` does that for you).
     pub fn new(
         game_id: &str,
-        event_loop: &winit::event_loop::EventLoop<()>,
+        event_loop: &dyn ActiveEventLoop,
         conf: &Conf,
         filesystem: &Filesystem,
     ) -> GameResult<Self> {
@@ -187,13 +197,13 @@ impl GraphicsContext {
     pub(crate) fn new_from_instance(
         #[allow(unused_variables)] game_id: &str,
         instance: wgpu::Instance,
-        event_loop: &winit::event_loop::EventLoop<()>,
+        event_loop: &dyn ActiveEventLoop,
         conf: &Conf,
         filesystem: &Filesystem,
     ) -> GameResult<Self> {
-        let mut window_builder = winit::window::Window::default_attributes()
+        let mut window_builder = WindowAttributes::default()
             .with_title(conf.window_setup.title.clone())
-            .with_inner_size(conf.window_mode.actual_size().unwrap()) // Unwrap since actual_size only fails if one of the window dimensions is less than 1
+            .with_surface_size(conf.window_mode.actual_size()?)
             .with_resizable(conf.window_mode.resizable)
             .with_visible(conf.window_mode.visible)
             .with_transparent(conf.window_mode.transparent);
@@ -206,22 +216,31 @@ impl GraphicsContext {
             target_os = "openbsd"
         ))]
         {
-            {
-                use winit::platform::x11::WindowAttributesExtX11;
-                window_builder = window_builder.with_name(game_id, game_id);
-            }
-            {
-                use winit::platform::wayland::WindowAttributesExtWayland;
-                window_builder = window_builder.with_name(game_id, game_id);
+            // winit 0.31 takes one platform attribute object, so pick the backend that's
+            // actually running (a Linux build supports both).
+            use winit::platform::{
+                wayland::{ActiveEventLoopExtWayland, WindowAttributesWayland},
+                x11::{ActiveEventLoopExtX11, WindowAttributesX11},
+            };
+            if event_loop.is_x11() {
+                window_builder = window_builder.with_platform_attributes(Box::new(
+                    WindowAttributesX11::default().with_name(game_id, game_id),
+                ));
+            } else if event_loop.is_wayland() {
+                window_builder = window_builder.with_platform_attributes(Box::new(
+                    WindowAttributesWayland::default().with_name(game_id, game_id),
+                ));
             }
         }
 
         #[cfg(target_os = "windows")]
         {
-            use winit::platform::windows::WindowAttributesExtWindows;
-            window_builder = window_builder
-                .with_drag_and_drop(false)
-                .with_clip_children(false);
+            use winit::platform::windows::WindowAttributesWindows;
+            window_builder = window_builder.with_platform_attributes(Box::new(
+                WindowAttributesWindows::default()
+                    .with_drag_and_drop(false)
+                    .with_clip_children(false),
+            ));
         }
 
         window_builder = if !conf.window_setup.icon.is_empty() {
@@ -231,10 +250,7 @@ impl GraphicsContext {
             window_builder
         };
 
-        // TODO remove deprecated create_window usage
-        // In order to do this, we need to switch window creation to a point inside the active event loop instead of before.
-        #[allow(deprecated)]
-        let window = Arc::new(event_loop.create_window(window_builder)?);
+        let window: Arc<dyn Window> = Arc::from(event_loop.create_window(window_builder)?);
         let surface = instance
             .create_surface(window.clone())
             .map_err(|_| GameError::GraphicsInitializationError)?;
@@ -277,7 +293,7 @@ impl GraphicsContext {
 
         let capabilities = surface.get_capabilities(&adapter);
 
-        let size = window.inner_size();
+        let size = window.surface_size();
         let surface_config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: capabilities.formats[0],
@@ -479,7 +495,7 @@ impl GraphicsContext {
 
     /// Returns the size of the window’s underlying drawable in physical pixels as (width, height).
     pub fn drawable_size(&self) -> (f32, f32) {
-        let size = self.window.inner_size();
+        let size = self.window.surface_size();
         (size.width as f32, size.height as f32)
     }
 
@@ -505,7 +521,7 @@ impl GraphicsContext {
 
     /// Sets the window position.
     pub fn set_window_position(&self, position: impl Into<winit::dpi::Position>) -> GameResult {
-        self.window.set_outer_position(position);
+        self.window.set_outer_position(position.into());
         Ok(())
     }
 
@@ -527,8 +543,8 @@ impl GraphicsContext {
 
     /// Returns a reference to the Winit window.
     #[inline]
-    pub fn window(&self) -> &winit::window::Window {
-        &self.window
+    pub fn window(&self) -> &dyn Window {
+        self.window.as_ref()
     }
 
     /// Sets the window icon. `None` for path removes the icon.
@@ -733,7 +749,7 @@ impl GraphicsContext {
     fn reconfigure_surface(&mut self) {
         let _ = self.wgpu.device.poll(wgpu::PollType::wait_indefinitely());
 
-        let size = self.window.inner_size();
+        let size = self.window.surface_size();
         self.surface_config.width = size.width.max(1);
         self.surface_config.height = size.height.max(1);
         self.surface
@@ -771,7 +787,7 @@ impl GraphicsContext {
                 mode.min_width, mode.min_height
             )));
         };
-        window.set_min_inner_size(min_dimensions);
+        window.set_min_surface_size(min_dimensions.map(Into::into));
 
         let max_dimensions = if mode.max_width > 0.0 && mode.max_height > 0.0 {
             Some(dpi::PhysicalSize {
@@ -781,14 +797,14 @@ impl GraphicsContext {
         } else {
             None
         };
-        window.set_max_inner_size(max_dimensions);
+        window.set_max_surface_size(max_dimensions.map(Into::into));
         window.set_visible(mode.visible);
 
         match mode.fullscreen_type {
             FullscreenType::Windowed => {
                 window.set_fullscreen(None);
                 window.set_decorations(!mode.borderless);
-                let _ = window.request_inner_size(mode.actual_size()?);
+                let _ = window.request_surface_size(mode.actual_size()?);
                 window.set_resizable(mode.resizable);
                 window.set_maximized(mode.maximized);
             }
@@ -800,8 +816,10 @@ impl GraphicsContext {
                     for v_mode in v_modes {
                         let size = v_mode.size();
                         if (size.width, size.height) == (mode.width as u32, mode.height as u32) {
-                            window
-                                .set_fullscreen(Some(winit::window::Fullscreen::Exclusive(v_mode)));
+                            window.set_fullscreen(Some(Fullscreen::Exclusive(
+                                monitor.clone(),
+                                v_mode,
+                            )));
                             match_found = true;
                             break;
                         }
@@ -815,11 +833,11 @@ impl GraphicsContext {
                 }
             }
             FullscreenType::Desktop => {
-                window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+                window.set_fullscreen(Some(Fullscreen::Borderless(None)));
             }
         }
 
-        let size = window.inner_size();
+        let size = window.surface_size();
         assert!(size.width > 0 && size.height > 0);
         self.surface_config.width = size.width.max(1);
         self.surface_config.height = size.height.max(1);
@@ -835,17 +853,13 @@ impl GraphicsContext {
 // but still better than
 // having `winit` try to do the image loading for us.
 // see https://github.com/tomaka/winit/issues/661
-pub(crate) fn load_icon(
-    icon_file: &Path,
-    filesystem: &Filesystem,
-) -> GameResult<winit::window::Icon> {
-    use winit::window::Icon;
-
+pub(crate) fn load_icon(icon_file: &Path, filesystem: &Filesystem) -> GameResult<Icon> {
     let buf = filesystem.read(icon_file)?;
     let img = image::load_from_memory(&buf)?.into_rgba8();
 
-    Icon::from_rgba(img.to_vec(), img.width(), img.height()).map_err(|e| {
+    let rgba_icon = RgbaIcon::new(img.to_vec(), img.width(), img.height()).map_err(|e| {
         let msg = format!("Could not load icon: {e:?}");
         GameError::ResourceLoadError(msg)
-    })
+    })?;
+    Ok(Icon::from(rgba_icon))
 }

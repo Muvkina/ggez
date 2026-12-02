@@ -197,8 +197,8 @@ pub fn main() -> GameResult {
 
     let cb = ggez::ContextBuilder::new("drawing", "ggez").add_resource_path(resource_dir);
 
-    let (mut ctx, events_loop) = cb.build()?;
-
-    let state = MainState::new(&mut ctx).unwrap();
-    event::run(ctx, events_loop, state)
+    event::run(cb, move |ctx| {
+        let state = MainState::new(ctx).unwrap();
+        Ok(state)
+    })
 }

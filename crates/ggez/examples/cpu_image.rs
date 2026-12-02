@@ -54,7 +54,5 @@ pub fn main() -> GameResult {
     };
 
     let cb = ggez::ContextBuilder::new("cpu_image", "ggez").add_resource_path(resource_dir);
-    let (mut ctx, event_loop) = cb.build()?;
-    let state = MainState::new(&mut ctx)?;
-    event::run(ctx, event_loop, state)
+    event::run(cb, MainState::new)
 }

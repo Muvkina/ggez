@@ -152,29 +152,27 @@ pub fn main() -> GameResult {
     trace!("Creating ggez context.");
 
     // This sets up `ggez` guts (including filesystem) and creates a window.
-    let (mut ctx, events_loop) = ContextBuilder::new("logging", "ggez")
+    let builder = ContextBuilder::new("logging", "ggez")
         .window_setup(WindowSetup::default().title("Pretty console output!"))
         .window_mode(
             WindowMode::default()
                 .dimensions(640.0, 480.0)
                 .resizable(true),
-        )
-        .build()?;
+        );
 
-    trace!("Context created, creating a file logger.");
+    // `event::run` creates the context once the event loop has started, then calls this to
+    // create our state, and runs `ggez`' loop.
+    let run_result = ggez::event::run(builder, move |ctx| {
+        trace!("Context created, creating a file logger.");
 
-    let file_logger = FileLogger::new(&mut ctx, "/out.log", log_rx)?;
+        let file_logger = FileLogger::new(ctx, "/out.log", log_rx)?;
 
-    trace!("File logger created, starting loop.");
+        trace!("File logger created, starting loop.");
 
-    // Creates our state, and starts `ggez`' loop.
-    match App::new(&mut ctx, file_logger) {
-        Err(e) => {
-            error!("Could not initialize: {e}");
-        }
-        Ok(app) => {
-            let _ = ggez::event::run(ctx, events_loop, app);
-        }
+        App::new(ctx, file_logger)
+    });
+    if let Err(e) = run_result {
+        error!("Could not initialize: {e}");
     }
 
     trace!("Since file logger is dropped with App, this line will cause an error in fern!");

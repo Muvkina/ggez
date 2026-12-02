@@ -33,7 +33,7 @@ impl UserData for KeyboardApi {
             this.0
                 .with(|ctx| ctx.keyboard.is_physical_key_just_released(&physical_key))
         });
-        // "Shift", "Control", "Alt" or "Super" (Command on macOS, Windows key elsewhere).
+        // "Shift", "Control", "Alt" or "Meta" (Command on macOS, the Windows key elsewhere).
         methods.add_method("is_modifier_down", |_lua, this, modifier_name: String| {
             let modifier_flag = modifier(&modifier_name)?;
             this.0

@@ -38,7 +38,8 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 directories.workspace = true
 wgpu = "30"
 glyph_brush = "0.7"
-winit = { version = "0.30", features = ["serde"] }
+# Pinned exactly: 0.31 is in beta, and a new beta may change the API. Move to 0.31.0 stable when released.
+winit = { version = "=0.31.0-beta.4", features = ["serde"] }
 image = { version = "0.25", default-features = false, features = [
     "png",
     "webp",

@@ -108,7 +108,7 @@ impl event::EventHandler for MainState {
         if k_ctx.is_logical_key_pressed(&Key::Character("e".into())) {
             self.meshes[1].1 -= 0.1;
         }
-        if k_ctx.is_logical_key_pressed(&Key::Named(NamedKey::Space)) {
+        if k_ctx.is_logical_key_pressed(&Key::Character(" ".into())) {
             self.camera.transform.position.y += 1.0;
         }
         if k_ctx.is_logical_key_pressed(&Key::Character("c".into())) {
@@ -198,7 +198,5 @@ pub fn main() -> GameResult {
         .window_mode(ggez::conf::WindowMode::default().resizable(true))
         .add_resource_path(resource_dir);
 
-    let (mut ctx, events_loop) = cb.build()?;
-    let state = MainState::new(&mut ctx)?;
-    event::run(ctx, events_loop, state)
+    event::run(cb, MainState::new)
 }

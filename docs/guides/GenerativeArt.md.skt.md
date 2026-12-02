@@ -53,14 +53,17 @@ enum Shape {{
     Rectangle(graphics::Rect),
 }}
 
-pub fn main() -> GameResult {{
-    let (ref mut ctx, _) = ContextBuilder::new("foo", "bar")
-        .build()
-        .unwrap();
+// The snippets only need to compile (they're `no_run`), so they get a `ctx` parameter instead of
+// a real Context, which needs a running event loop.
+fn snippet(ctx: &mut Context) -> GameResult {{
     let mut shapes: Vec<Shape> = Vec::new();
     let mut rng = Rand32::new(4); // Random number chosen by fair die roll
     {}
 
+    Ok(())
+}}
+
+pub fn main() -> GameResult {{
     Ok(())
 }}
 ```

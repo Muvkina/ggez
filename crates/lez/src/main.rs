@@ -53,28 +53,31 @@ fn run() -> GameResult {
     // scripts load assets with paths like "/dragon1.png". The id picks the save folder that
     // `ctx.fs` writes to, so each project gets its own. ggez's own `conf.toml` is turned off:
     // conf.luau is the only place a project's settings come from.
-    let (mut ctx, event_loop) = ContextBuilder::new(&game_id, "lez")
+    let builder = ContextBuilder::new(&game_id, "lez")
         .default_conf(project_conf.conf)
         .with_conf_file(false)
-        .add_resource_path(project_dir)
-        .build()?;
+        .add_resource_path(project_dir);
 
-    // Lua state with all the userdata types and globals registered.
-    let lua = Lua::new();
-    register(&lua, &ctx.fs).map_err(game_err)?;
+    // `event::run` creates the window and `Context` once winit's event loop has started, then
+    // calls this to create the game. Errors here (script errors at load time or in `setup`)
+    // come back from `run` and are printed by `main`.
+    event::run(builder, |ctx| {
+        // Lua state with all the userdata types and globals registered.
+        let lua = Lua::new();
+        register(&lua, &ctx.fs).map_err(game_err)?;
 
-    // Read main.luau through ggez's filesystem so zips and resource paths work.
-    let script_source = ctx.fs.read_to_string(MAIN_SCRIPT_PATH)?;
-    lua.load(&script_source)
-        // "@/main.luau": tracebacks show the path, and `require` resolves relative to it.
-        .set_name(chunk_name_for(MAIN_SCRIPT_PATH))
-        .exec()
-        .map_err(game_err)?;
+        // Read main.luau through ggez's filesystem so zips and resource paths work.
+        let script_source = ctx.fs.read_to_string(MAIN_SCRIPT_PATH)?;
+        lua.load(&script_source)
+            // "@/main.luau": tracebacks show the path, and `require` resolves relative to it.
+            .set_name(chunk_name_for(MAIN_SCRIPT_PATH))
+            .exec()
+            .map_err(game_err)?;
 
-    let game = LuaGame { lua };
-    game.call_hook(&mut ctx, "setup", ())?; // one-time setup hook
-
-    event::run(ctx, event_loop, game) // never returns until the window closes
+        let game = LuaGame { lua };
+        game.call_hook(ctx, "setup", ())?; // one-time setup hook
+        Ok(game)
+    })
 }
 
 /// The ggez game id for a project: `lez-` plus the project folder's name, e.g. `lez-audio`.

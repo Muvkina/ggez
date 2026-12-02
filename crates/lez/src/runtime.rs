@@ -82,13 +82,10 @@ impl LuaGame {
         }
     }
 
-    /// A mouse button as its name (`"Left"`, `"Right"`, ...), or `nil` for winit's numbered
-    /// `Other(n)` buttons, which `ctx.mouse` can't query either.
+    /// A mouse button as its name: `"Left"`, `"Right"`, `"Middle"`, `"Back"`, `"Forward"`, or
+    /// `"Button6"` to `"Button32"` for extra buttons (winit 0.31 names every button).
     fn mouse_button_name(&self, button: MouseButton) -> GameResult<Value> {
-        match button {
-            MouseButton::Other(_) => Ok(Value::Nil),
-            named_button => self.lua.to_value(&named_button).map_err(game_err),
-        }
+        self.lua.to_value(&button).map_err(game_err)
     }
 }
 

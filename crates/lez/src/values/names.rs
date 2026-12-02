@@ -24,20 +24,15 @@ pub(crate) fn key_code(lua: &Lua, key_name: String) -> LuaResult<KeyCode> {
         })
 }
 
-/// Converts a mouse button name: `"Left"`, `"Right"`, `"Middle"`, `"Back"` or `"Forward"`.
-/// winit's numbered `Other(n)` buttons aren't supported.
+/// Converts a mouse button name: `"Left"`, `"Right"`, `"Middle"`, `"Back"`, `"Forward"`, or
+/// `"Button6"` to `"Button32"` for extra buttons.
 ///
 /// # Errors
 ///
 /// Returns a Lua runtime error naming the unknown button.
 pub(crate) fn mouse_button(lua: &Lua, button_name: String) -> LuaResult<MouseButton> {
-    let button: MouseButton = lua
-        .from_value(Value::String(lua.create_string(&button_name)?))
-        .map_err(|_| unknown_button_error(&button_name))?;
-    match button {
-        MouseButton::Other(_) => Err(unknown_button_error(&button_name)),
-        named_button => Ok(named_button),
-    }
+    lua.from_value(Value::String(lua.create_string(&button_name)?))
+        .map_err(|_| unknown_button_error(&button_name))
 }
 
 /// Blend modes by name. ggez defines these as `BlendMode::ALPHA` etc. constants.
@@ -58,7 +53,8 @@ const MODIFIERS: [(&str, ModifiersState); 4] = [
     ("Shift", ModifiersState::SHIFT),
     ("Control", ModifiersState::CONTROL),
     ("Alt", ModifiersState::ALT),
-    ("Super", ModifiersState::SUPER),
+    // W3C and winit 0.31 call it "Meta": Command on macOS, the Windows key elsewhere.
+    ("Meta", ModifiersState::META),
 ];
 
 /// The name of each entry in `table`, for error messages: `"Alpha", "Add", ...`.
@@ -133,7 +129,7 @@ pub(crate) fn text_align(align_name: &str) -> LuaResult<TextAlign> {
     }
 }
 
-/// Converts a modifier name: `"Shift"`, `"Control"`, `"Alt"` or `"Super"`.
+/// Converts a modifier name: `"Shift"`, `"Control"`, `"Alt"` or `"Meta"`.
 ///
 /// # Errors
 ///
@@ -144,7 +140,7 @@ pub(crate) fn modifier(modifier_name: &str) -> LuaResult<ModifiersState> {
 
 fn unknown_button_error(button_name: &str) -> LuaError {
     LuaError::runtime(format!(
-        "unknown mouse button '{button_name}' (use \"Left\", \"Right\", \"Middle\", \"Back\" or \"Forward\")"
+        "unknown mouse button '{button_name}' (use \"Left\", \"Right\", \"Middle\", \"Back\", \"Forward\" or \"Button6\" to \"Button32\")"
     ))
 }
 
@@ -179,6 +175,10 @@ mod tests {
         assert_eq!(
             mouse_button(&lua, "Forward".into()).unwrap(),
             MouseButton::Forward
+        );
+        assert_eq!(
+            mouse_button(&lua, "Button6".into()).unwrap(),
+            MouseButton::Button6
         );
         assert!(mouse_button(&lua, "Leftt".into()).is_err());
     }

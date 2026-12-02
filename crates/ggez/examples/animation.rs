@@ -391,14 +391,14 @@ pub fn main() -> GameResult {
     };
 
     let cb = ggez::ContextBuilder::new("animation example", "ggez").add_resource_path(resource_dir);
-    let (mut ctx, event_loop) = cb.build()?;
-    let state = MainState::new(&mut ctx)?;
+    event::run(cb, move |ctx| {
+        let state = MainState::new(ctx)?;
 
-    // instructions
-    println!("CONTROLS:");
-    println!("Left/Right: change animation");
-    println!("Up/Down: change easing function");
-    println!("W/S: change duration");
-
-    event::run(ctx, event_loop, state)
+        // instructions
+        println!("CONTROLS:");
+        println!("Left/Right: change animation");
+        println!("Up/Down: change easing function");
+        println!("W/S: change duration");
+        Ok(state)
+    })
 }

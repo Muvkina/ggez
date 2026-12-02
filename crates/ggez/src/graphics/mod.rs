@@ -128,7 +128,7 @@ pub fn set_window_position(
 
 /// Returns a reference to the Winit window.
 #[deprecated(since = "0.8.0", note = "Use `ctx.gfx.window` instead.")]
-pub fn window(ctx: &impl Has<GraphicsContext>) -> &winit::window::Window {
+pub fn window(ctx: &impl Has<GraphicsContext>) -> &dyn winit::window::Window {
     let gfx: &GraphicsContext = ctx.retrieve();
     gfx.window()
 }

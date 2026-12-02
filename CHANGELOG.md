@@ -1,12 +1,44 @@
 # Unreleased
 
+## Added
+
+- `GraphicsContext::window_mode()` returns the current window mode.
+- `Filesystem::mount_first`, and `is_resource_file`, `is_resource_dir`, `read_resource` and
+  `read_resource_dir`, which only search the game's own files (not the user data/config folders).
+- `event::run_custom` for custom context types.
+
 ## Changed
 
+- **Breaking:** updated to winit `0.31.0-beta.4` (pinned exactly while 0.31 is in beta). winit only
+  allows creating windows once its event loop runs, so:
+  - `event::run(builder, |ctx| -> GameResult<State>)` replaces `ContextBuilder::build()` plus
+    `event::run(ctx, event_loop, state)`. The window and `Context` are created when the event
+    loop starts, then the function creates the game state. Errors from either are returned from
+    `run`.
+  - `ContextBuilder::build` and `custom_build` take the running `&dyn ActiveEventLoop`; call them
+    from `ApplicationHandler::can_create_surfaces` in a hand-written event loop
+    (see `examples/eventloop.rs`).
+  - `GraphicsContext::new` takes `&dyn ActiveEventLoop`, and `GraphicsContext::window()` returns
+    `&dyn Window`.
+  - Input comes from winit's pointer events. Mice and pens drive the mouse callbacks, fingers go
+    to `touch_event` (which still emulates the mouse by default).
+  - winit's own changes show up in ggez's API: `KeyCode` is `keyboard_types::Code`
+    (`SuperLeft`/`SuperRight` are now `MetaLeft`/`MetaRight`), `NamedKey::Space` is gone (match
+    `Key::Character(" ")`), `ModifiersState::SUPER` is now `META`, and `MouseButton::Other(n)` is
+    replaced by `Button6` to `Button32`.
+  - `process_device_event` takes `&mut Option<DeviceId>`; the deprecated `process_event` is removed.
+- Folders added with `ContextBuilder::add_resource_path` are searched before the default
+  resource folders and the user's data/config folders, so a file the game writes can't hide one
+  of its resources.
 - Convert draw and per-instance tint colors from sRGB to linear in vertex shaders.
   See `resources/vertex.wgsl`.
 
 ## Fixed
 
+- `BlendMode::LIGHTEN` and `BlendMode::DARKEN` no longer panic in wgpu (min/max blending needs
+  `One` blend factors).
+- `ZipFS` reports folders (`is_dir`, `exists`) and `read_dir` lists a folder's direct children,
+  including for the root.
 - Convert the overall instance-array tint to linear before combining it with
   per-instance and mesh colors.
 

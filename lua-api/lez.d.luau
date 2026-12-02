@@ -34,10 +34,9 @@
 --   -- Control keys (Enter, Backspace, Tab, ...) come only through key events.
 --   function text_input_event(ctx: Context, text: string) end
 --
---   -- button is nil for numbered extra mouse buttons. Touches also arrive as left-button
---   -- mouse events for now.
---   function mouse_button_down_event(ctx: Context, button: MouseButtonName?, x: number, y: number) end
---   function mouse_button_up_event(ctx: Context, button: MouseButtonName?, x: number, y: number) end
+--   -- Touches also arrive as left-button mouse events for now (PLAN Phase 2).
+--   function mouse_button_down_event(ctx: Context, button: MouseButtonName, x: number, y: number) end
+--   function mouse_button_up_event(ctx: Context, button: MouseButtonName, x: number, y: number) end
 --   function mouse_motion_event(ctx: Context, x: number, y: number, delta_x: number, delta_y: number) end
 --   -- Raw device movement, e.g. for mouse-look with a grabbed cursor.
 --   function raw_mouse_motion_event(ctx: Context, delta_x: number, delta_y: number) end
@@ -110,9 +109,42 @@ export type TextFragment = {
     color: Color?,
 }
 
-export type ModifierName = "Shift" | "Control" | "Alt" | "Super"
+export type ModifierName = "Shift" | "Control" | "Alt" | "Meta"
 
-export type MouseButtonName = "Left" | "Right" | "Middle" | "Back" | "Forward"
+-- "Button6" to "Button32" are extra buttons on mice that have them.
+export type MouseButtonName =
+      "Left"
+    | "Right"
+    | "Middle"
+    | "Back"
+    | "Forward"
+    | "Button6"
+    | "Button7"
+    | "Button8"
+    | "Button9"
+    | "Button10"
+    | "Button11"
+    | "Button12"
+    | "Button13"
+    | "Button14"
+    | "Button15"
+    | "Button16"
+    | "Button17"
+    | "Button18"
+    | "Button19"
+    | "Button20"
+    | "Button21"
+    | "Button22"
+    | "Button23"
+    | "Button24"
+    | "Button25"
+    | "Button26"
+    | "Button27"
+    | "Button28"
+    | "Button29"
+    | "Button30"
+    | "Button31"
+    | "Button32"
 
 -- Mouse cursor shapes: winit CursorIcon variant names.
 export type CursorName =
@@ -205,7 +237,7 @@ export type Conf = {
     backend: BackendName?,
 }
 
--- Physical key names: winit 0.30 KeyCode variant names.
+-- Physical key names: winit 0.31 KeyCode (keyboard-types 0.8 `Code`) variant names.
 export type KeyName =
       "Backquote"
     | "Backslash"
@@ -265,8 +297,8 @@ export type KeyName =
     | "ControlLeft"
     | "ControlRight"
     | "Enter"
-    | "SuperLeft"
-    | "SuperRight"
+    | "MetaLeft"
+    | "MetaRight"
     | "ShiftLeft"
     | "ShiftRight"
     | "Space"
@@ -349,8 +381,8 @@ export type KeyName =
     | "AudioVolumeMute"
     | "AudioVolumeUp"
     | "WakeUp"
-    | "Meta"
     | "Hyper"
+    | "Super"
     | "Turbo"
     | "Abort"
     | "Resume"
@@ -401,6 +433,27 @@ export type KeyName =
     | "F33"
     | "F34"
     | "F35"
+    | "BrightnessDown"
+    | "BrightnessUp"
+    | "DisplayToggleIntExt"
+    | "KeyboardLayoutSelect"
+    | "LaunchAssistant"
+    | "LaunchControlPanel"
+    | "LaunchScreenSaver"
+    | "MailForward"
+    | "MailReply"
+    | "MailSend"
+    | "MediaFastForward"
+    | "MediaPause"
+    | "MediaPlay"
+    | "MediaRecord"
+    | "MediaRewind"
+    | "MicrophoneMuteToggle"
+    | "PrivacyScreenToggle"
+    | "KeyboardBacklightToggle"
+    | "SelectTask"
+    | "ShowAllWindows"
+    | "ZoomToggle"
 
 --------------------------------------------------------------------------------
 -- The `ggez` table: functions that don't need ctx (registered in register_globals)
@@ -478,7 +531,7 @@ declare extern type Keyboard with
     function is_down(self, key_name: KeyName): boolean
     function is_just_pressed(self, key_name: KeyName): boolean
     function is_just_released(self, key_name: KeyName): boolean
-    -- "Super" is Command on macOS and the Windows key elsewhere.
+    -- "Meta" is Command on macOS and the Windows key elsewhere.
     function is_modifier_down(self, modifier: ModifierName): boolean
 end
 

@@ -12,7 +12,6 @@ use ggez::*;
 use ggez::glam::*;
 use ggez::input::keyboard::KeyInput;
 use winit::keyboard::Key;
-use winit::keyboard::NamedKey;
 
 // NOTE: Using a high number here yields worse performance than adding more bunnies over
 // time - I think this is due to all of the RNG being run on the same tick...
@@ -148,7 +147,7 @@ impl event::EventHandler for GameState {
     }
 
     fn key_down_event(&mut self, _ctx: &mut Context, input: KeyInput, _repeat: bool) -> GameResult {
-        if input.event.logical_key == Key::Named(NamedKey::Space) {
+        if input.event.logical_key == Key::Character(" ".into()) {
             self.batched_drawing = !self.batched_drawing;
         }
         Ok(())
@@ -181,8 +180,5 @@ fn main() -> GameResult {
     };
 
     let cb = ggez::ContextBuilder::new("bunnymark", "ggez").add_resource_path(resource_dir);
-    let (mut ctx, event_loop) = cb.build()?;
-
-    let state = GameState::new(&mut ctx)?;
-    event::run(ctx, event_loop, state)
+    event::run(cb, GameState::new)
 }

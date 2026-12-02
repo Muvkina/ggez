@@ -96,10 +96,7 @@
 //!
 //! pub fn main() -> GameResult {
 //!     let cb = ggez::ContextBuilder::new("keyboard", "ggez");
-//!     let (mut ctx, event_loop) = cb.build()?;
-//!
-//!     let state = MainState { position_x: 0.0 };
-//!     event::run(ctx, event_loop, state)
+//!     event::run(cb, |_ctx| Ok(MainState { position_x: 0.0 }))
 //! }
 //! ```
 

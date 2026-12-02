@@ -4,10 +4,10 @@ use crate::context::Context;
 use crate::error::GameError;
 use crate::error::GameResult;
 use std::collections::HashSet;
+pub use winit::cursor::CursorIcon;
 use winit::dpi;
 pub use winit::event::MouseButton;
 use winit::window::CursorGrabMode;
-pub use winit::window::CursorIcon;
 
 /// Stores state information for the mouse input.
 // TODO: Add "differences with window cursor" notice
@@ -235,7 +235,7 @@ pub fn set_cursor_hidden(ctx: &mut Context, hidden: bool) {
 // TODO: Move to graphics context (This isn't input)
 pub fn set_cursor_type(ctx: &mut Context, cursor_type: CursorIcon) {
     ctx.mouse.cursor_type = cursor_type;
-    ctx.gfx.window.set_cursor(cursor_type);
+    ctx.gfx.window.set_cursor(cursor_type.into());
 }
 
 /// Get whether or not the mouse is grabbed.
@@ -279,9 +279,12 @@ where
     ctx.mouse.last_position = point;
     ctx.gfx
         .window
-        .set_cursor_position(dpi::LogicalPosition {
-            x: f64::from(point.x),
-            y: f64::from(point.y),
-        })
+        .set_cursor_position(
+            dpi::LogicalPosition {
+                x: f64::from(point.x),
+                y: f64::from(point.y),
+            }
+            .into(),
+        )
         .map_err(|_| GameError::WindowError("Couldn't set mouse cursor position!".to_owned()))
 }

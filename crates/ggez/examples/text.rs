@@ -208,16 +208,15 @@ pub fn main() -> GameResult {
         path::PathBuf::from("./resources")
     };
 
-    let (mut ctx, events_loop) = ContextBuilder::new("text_cached", "ggez")
-        .window_setup(WindowSetup::default().title("Cached text example!"))
-        .window_mode(
-            WindowMode::default()
-                .dimensions(640.0, 480.0)
-                .resizable(true),
-        )
-        .add_resource_path(resource_dir)
-        .build()?;
-
-    let state = App::new(&mut ctx)?;
-    event::run(ctx, events_loop, state)
+    event::run(
+        ContextBuilder::new("text_cached", "ggez")
+            .window_setup(WindowSetup::default().title("Cached text example!"))
+            .window_mode(
+                WindowMode::default()
+                    .dimensions(640.0, 480.0)
+                    .resizable(true),
+            )
+            .add_resource_path(resource_dir),
+        App::new,
+    )
 }

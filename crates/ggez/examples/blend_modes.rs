@@ -207,7 +207,5 @@ pub fn main() -> GameResult {
                 .title("blend modes -- Press a button to change the canvas blend mode!"),
         )
         .add_resource_path(resource_dir);
-    let (mut ctx, event_loop) = cb.build()?;
-    let state = MainState::new(&mut ctx)?;
-    event::run(ctx, event_loop, state)
+    event::run(cb, MainState::new)
 }

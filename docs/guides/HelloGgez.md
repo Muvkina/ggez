@@ -152,21 +152,23 @@ To do that, you need to create a [`Context`](https://docs.rs/ggez/latest/ggez/co
 Add this to the end of your `main` fn:
 ```rust,skt-expression,no_run
 let c = conf::Conf::new();
-let (ctx, event_loop) = ContextBuilder::new("hello_ggez", "awesome_person")
-    .default_conf(c)
-    .build()
-    .unwrap();
+let builder = ContextBuilder::new("hello_ggez", "awesome_person")
+    .default_conf(c);
 ```
 
-This will create a `Context` with the `game_id` `hello_ggez` and the author `awesome_person`.
-It will also create an [`EventLoop`](https://docs.rs/ggez/latest/ggez/event/struct.EventLoop.html).
-We'll need it in a minute to call [`run`](https://docs.rs/ggez/latest/ggez/event/fn.run.html).
+This describes a `Context` with the `game_id` `hello_ggez` and the author `awesome_person`.
 Feel free to replace the author with yourself.
 You are awesome after all.
 
+The window and the `Context` itself are created by [`run`](https://docs.rs/ggez/latest/ggez/event/fn.run.html)
+once the event loop has started, so instead of a `Context` you hand it the builder plus a
+function that creates your state.
+That function receives the new `Context`, which is handy for loading images or sounds; our
+state doesn't need it yet.
+
 Now you're ready to kick off the loop!
 ```rust,skt-expression,no_run
-event::run(ctx, event_loop, state);
+event::run(builder, move |_ctx| Ok(state));
 ```
 
 ### ✔ Check Context

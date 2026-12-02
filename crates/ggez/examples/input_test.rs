@@ -185,15 +185,15 @@ pub fn main() -> GameResult {
             .fullscreen_type(conf::FullscreenType::Windowed)
             .resizable(true),
     );
-    let (ctx, event_loop) = cb.build()?;
+    event::run(cb, |_ctx| {
+        // remove the comment to see how physical mouse coordinates can differ
+        // from logical game coordinates when the screen coordinate system changes
+        // canvas.set_screen_coordinates(Rect::new(20.0, 50.0, 2000.0, 1000.0));
 
-    // remove the comment to see how physical mouse coordinates can differ
-    // from logical game coordinates when the screen coordinate system changes
-    // canvas.set_screen_coordinates(Rect::new(20.0, 50.0, 2000.0, 1000.0));
+        // alternatively, resizing the window also leads to screen coordinates
+        // and physical window size being out of sync
 
-    // alternatively, resizing the window also leads to screen coordinates
-    // and physical window size being out of sync
-
-    let state = MainState::new();
-    event::run(ctx, event_loop, state)
+        let state = MainState::new();
+        Ok(state)
+    })
 }

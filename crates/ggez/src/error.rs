@@ -31,7 +31,7 @@ pub enum GameError {
     /// Something went wrong trying to set or get window properties.
     WindowError(String),
     /// Something went wrong trying to create a window
-    WindowCreationError(winit::error::OsError),
+    WindowCreationError(winit::error::CreateWindowError),
     /// Something went wrong trying to read from a file
     #[allow(clippy::upper_case_acronyms)]
     IOError(Arc<std::io::Error>),
@@ -150,9 +150,15 @@ impl From<image::ImageError> for GameError {
         GameError::ResourceLoadError(errstr)
     }
 }
-impl From<winit::error::OsError> for GameError {
-    fn from(e: winit::error::OsError) -> GameError {
+impl From<winit::error::CreateWindowError> for GameError {
+    fn from(e: winit::error::CreateWindowError) -> GameError {
         GameError::WindowCreationError(e)
+    }
+}
+
+impl From<winit::error::RequestError> for GameError {
+    fn from(e: winit::error::RequestError) -> GameError {
+        GameError::WindowError(e.to_string())
     }
 }
 

@@ -81,9 +81,7 @@ impl EventHandler for State {{
 }}
 
 pub fn main() -> GameResult {{
-    let (ctx, event_loop) = ContextBuilder::new("foo", "bar")
-        .build()
-        .unwrap();
+    let builder = ContextBuilder::new("foo", "bar");
     let state = State {{ dt: Duration::default() }};
     {}
 

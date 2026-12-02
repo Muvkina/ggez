@@ -119,29 +119,33 @@ impl event::EventHandler<MyContext> for MainState {
 
 pub fn main() -> GameResult {
     let cb = ggez::ContextBuilder::new("super_simple", "ggez");
-    let (mut ctx, event_loop) =
-        cb.custom_build::<MyContext>(|game_id: String, conf: Conf, fs: Filesystem| {
-            let events_loop = winit::event_loop::EventLoop::new()?;
-            let timer_context = timer::TimeContext::new();
-            let graphics_context =
-                graphics::context::GraphicsContext::new(&game_id, &events_loop, &conf, &fs)?;
+    // `run_custom` calls the first function once winit's event loop allows creating a window,
+    // then the second one to create the game state.
+    event::run_custom(
+        move |event_loop| {
+            cb.custom_build::<MyContext>(
+                event_loop,
+                |event_loop, game_id: String, conf: Conf, fs: Filesystem| {
+                    let timer_context = timer::TimeContext::new();
+                    let graphics_context =
+                        graphics::context::GraphicsContext::new(&game_id, event_loop, &conf, &fs)?;
 
-            let ctx = MyContext {
-                fs,
-                gfx: graphics_context,
-                time: timer_context,
-                keyboard: input::keyboard::KeyboardContext::new(),
-                mouse: input::mouse::MouseContext::new(),
-                gamepad: GamepadContext::new()?,
-                fields: ContextFields {
-                    conf,
-                    continuing: true,
-                    quit_requested: false,
+                    Ok(MyContext {
+                        fs,
+                        gfx: graphics_context,
+                        time: timer_context,
+                        keyboard: input::keyboard::KeyboardContext::new(),
+                        mouse: input::mouse::MouseContext::new(),
+                        gamepad: GamepadContext::new()?,
+                        fields: ContextFields {
+                            conf,
+                            continuing: true,
+                            quit_requested: false,
+                        },
+                    })
                 },
-            };
-
-            Ok((ctx, events_loop))
-        })?;
-    let state = MainState::new(&mut ctx)?;
-    event::run(ctx, event_loop, state)
+            )
+        },
+        MainState::new,
+    )
 }

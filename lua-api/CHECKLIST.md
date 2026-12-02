@@ -49,8 +49,8 @@ Last status update: 2026-12-02, checked against `crates/lez/src`.
 - [*] P0 `update(ctx)`, `draw(ctx)`
 - [*] P0 `key_down_event(ctx, key_name, repeated)` / `key_up_event(ctx, key_name)`: physical key
       names (`"KeyA"`); no logical key or modifiers yet
-- [*] P0 `mouse_button_down_event` / `mouse_button_up_event(ctx, button, x, y)`: button name, or
-      `nil` for `Other(n)` buttons
+- [*] P0 `mouse_button_down_event` / `mouse_button_up_event(ctx, button, x, y)`: button name
+      (`"Left"` ... `"Forward"`, `"Button6"` to `"Button32"`)
 - [*] P1 `mouse_motion_event(ctx, x, y, dx, dy)`, `mouse_wheel_event(ctx, x, y)`
 - [*] P1 `text_input_event(ctx, text)`: lez-only, derived from key presses (control characters
       filtered out)
@@ -80,7 +80,7 @@ Last status update: 2026-12-02, checked against `crates/lez/src`.
 
 - [*] P0 `is_down(key)`, `is_just_pressed(key)`, `is_just_released(key)`: physical keys by winit
       `KeyCode` name
-- [*] P1 `is_modifier_down("Shift" | "Control" | "Alt" | "Super")`
+- [*] P1 `is_modifier_down("Shift" | "Control" | "Alt" | "Meta")` (winit 0.31 renamed Super to Meta)
 - [ ] P1 logical keys (`winit::keyboard::Key`): `is_logical_down(...)` and friends. Deferred:
       a fiddly mapping, and PLAN Phase 1 step 5 (`InputEvent`) may change how keys arrive.
 - [ ] P1 `is_key_repeated()`. Deferred with logical keys; `key_down_event` already gets

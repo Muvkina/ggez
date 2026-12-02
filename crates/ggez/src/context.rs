@@ -227,13 +227,13 @@ impl Context {
         game_id: &str,
         conf: conf::Conf,
         fs: Filesystem,
-    ) -> GameResult<(Context, winit::event_loop::EventLoop<()>)> {
+        event_loop: &dyn ActiveEventLoop,
+    ) -> GameResult<Context> {
         #[cfg(feature = "audio")]
         let audio_context = audio::AudioContext::new(&fs)?;
-        let events_loop = winit::event_loop::EventLoop::new()?;
         let timer_context = timer::TimeContext::new();
         let graphics_context =
-            graphics::context::GraphicsContext::new(game_id, &events_loop, &conf, &fs)?;
+            graphics::context::GraphicsContext::new(game_id, event_loop, &conf, &fs)?;
 
         let ctx = Context {
             fs,
@@ -251,12 +251,13 @@ impl Context {
             },
         };
 
-        Ok((ctx, events_loop))
+        Ok(ctx)
     }
 }
 
 use std::borrow::Cow;
 use std::path;
+use winit::event_loop::ActiveEventLoop;
 
 /// A builder object for creating a [`Context`](struct.Context.html).
 #[derive(Debug, Clone, PartialEq)]
@@ -356,9 +357,8 @@ impl ContextBuilder {
     ///
     /// ```ignore
     /// use ggez::context::ContextBuilder;
-    /// let _ = ContextBuilder::new()
-    ///     .add_zipfile_bytes(include_bytes!("../resources.zip").to_vec())
-    ///     .build();
+    /// let builder = ContextBuilder::new("my_game", "me")
+    ///     .add_zipfile_bytes(include_bytes!("../resources.zip").to_vec());
     /// ```
     #[must_use]
     pub fn add_zipfile_bytes<B>(mut self, bytes: B) -> Self
@@ -380,43 +380,24 @@ impl ContextBuilder {
         self
     }
 
-    /// Build a `Context`
-    pub fn build(self) -> GameResult<(Context, winit::event_loop::EventLoop<()>)> {
-        let fs = Filesystem::new(
-            self.game_id.as_ref(),
-            self.author.as_ref(),
-            &self.resources_dir_name,
-            &self.resources_zip_name,
-        )?;
-
-        // Reversed with `mount_first`, so the first path added is searched first, before the
-        // default folders and the user's save folder.
-        for path in self.paths.iter().rev() {
-            fs.mount_first(path, true);
-        }
-
-        for zipfile_bytes in self.memory_zip_files {
-            fs.add_zip_file(std::io::Cursor::new(zipfile_bytes))?;
-        }
-
-        let config = if self.load_conf_file {
-            fs.read_config().unwrap_or(self.conf)
-        } else {
-            self.conf
-        };
-
-        Context::from_conf(self.game_id.as_ref(), config, fs)
+    /// Builds a `Context`, creating its window.
+    ///
+    /// winit only allows creating windows while its event loop runs, so this needs the
+    /// running loop: call it from `ApplicationHandler::can_create_surfaces`. Most games don't
+    /// call it at all; [`event::run`](crate::event::run) does.
+    pub fn build(self, event_loop: &dyn ActiveEventLoop) -> GameResult<Context> {
+        let (game_id, config, fs) = self.prepare()?;
+        Context::from_conf(&game_id, config, fs, event_loop)
     }
 
-    /// Build a Custom `Context`.
+    /// Builds a custom context type with `from_conf`, which receives the running event loop
+    /// (for creating the window), the game id, the configuration and the filesystem. Use it with
+    /// [`event::run_custom`](crate::event::run_custom).
     pub fn custom_build<C>(
         self,
-        from_conf: impl Fn(
-            String,
-            conf::Conf,
-            Filesystem,
-        ) -> GameResult<(C, winit::event_loop::EventLoop<()>)>,
-    ) -> GameResult<(C, winit::event_loop::EventLoop<()>)>
+        event_loop: &dyn ActiveEventLoop,
+        from_conf: impl FnOnce(&dyn ActiveEventLoop, String, conf::Conf, Filesystem) -> GameResult<C>,
+    ) -> GameResult<C>
     where
         C: HasMut<ContextFields>
             + HasMut<timer::TimeContext>
@@ -424,6 +405,13 @@ impl ContextBuilder {
             + HasMut<input::mouse::MouseContext>
             + HasMut<GamepadContext>,
     {
+        let (game_id, config, fs) = self.prepare()?;
+        from_conf(event_loop, game_id, config, fs)
+    }
+
+    /// Sets up the filesystem and reads the configuration: everything `build` and
+    /// `custom_build` share.
+    fn prepare(self) -> GameResult<(String, conf::Conf, Filesystem)> {
         let fs = Filesystem::new(
             self.game_id.as_ref(),
             self.author.as_ref(),
@@ -447,7 +435,7 @@ impl ContextBuilder {
             self.conf
         };
 
-        from_conf(self.game_id, config, fs)
+        Ok((self.game_id, config, fs))
     }
 }
 
@@ -456,14 +444,13 @@ mod tests {
     use crate::{
         context::{Has, HasMut},
         graphics::GraphicsContext,
-        ContextBuilder,
+        Context,
     };
 
-    // This will fail when testing if not running using one thread but is actually fine
-    #[test]
-    fn has_traits() {
-        let (mut ctx, _event_loop) = ContextBuilder::new("test", "ggez").build().unwrap();
-
+    /// Compile-time check that `Context` and its graphics context satisfy `Has`/`HasMut`.
+    /// It's never called: creating a real `Context` needs a window and a running event loop.
+    #[allow(dead_code)]
+    fn has_traits(mut ctx: Context) {
         fn takes_gfx(_gfx: &impl Has<GraphicsContext>) {}
         takes_gfx(&ctx);
         takes_gfx(&ctx.gfx);

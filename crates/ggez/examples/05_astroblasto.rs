@@ -565,7 +565,7 @@ impl EventHandler for MainState {
             Key::Named(NamedKey::ArrowRight) => {
                 self.input.xaxis = 1.0;
             }
-            Key::Named(NamedKey::Space) => {
+            Key::Character(character) if character == " " => {
                 self.input.fire = true;
             }
             Key::Character(c) if c == "p" => {
@@ -589,7 +589,7 @@ impl EventHandler for MainState {
             Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight) => {
                 self.input.xaxis = 0.0;
             }
-            Key::Named(NamedKey::Space) => {
+            Key::Character(character) if character == " " => {
                 self.input.fire = false;
             }
             _ => (), // Do nothing
@@ -619,8 +619,8 @@ pub fn main() -> GameResult {
         .window_mode(conf::WindowMode::default().dimensions(640.0, 480.0))
         .add_resource_path(resource_dir);
 
-    let (mut ctx, events_loop) = cb.build()?;
-
-    let game = MainState::new(&mut ctx)?;
-    event::run(ctx, events_loop, game)
+    event::run(cb, move |ctx| {
+        let game = MainState::new(ctx)?;
+        Ok(game)
+    })
 }

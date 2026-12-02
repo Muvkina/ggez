@@ -10,10 +10,15 @@
 //! source code for this module, or the [`eventloop`
 //! example](https://github.com/ggez/ggez/blob/master/examples/eventloop.rs).
 
+use std::cell::RefCell;
 use std::marker::PhantomData;
+use std::rc::Rc;
 use winit::{
     dpi,
-    event::{ElementState, Event, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent},
+    event::{
+        ButtonSource, ElementState, MouseButton, MouseScrollDelta, PointerKind, PointerSource,
+        TouchPhase, WindowEvent,
+    },
     event_loop::{ControlFlow, EventLoop},
     keyboard::{Key, NamedKey},
 };
@@ -24,7 +29,7 @@ use crate::{
     context::{ContextFields, HasMut},
     GameResult,
 };
-use crate::{Context, GameError};
+use crate::{Context, ContextBuilder, GameError};
 
 use crate::context::GamepadContext;
 #[cfg(feature = "gamepad")]
@@ -256,12 +261,91 @@ where
     }
 }
 
-/// Runs the game's main loop, calling event callbacks on the given state
-/// object as events occur.
+/// Runs the game: creates the window and [`Context`] from `builder` once the event loop has
+/// started, calls `make_state` to create the game state, then calls its [`EventHandler`]
+/// callbacks until the game quits.
 ///
-/// It does not try to do any type of framerate limiting.  See the
-/// documentation for the [`timer`](../timer/index.html) module for more info.
-pub fn run<S, C, E>(ctx: C, event_loop: EventLoop<()>, state: S) -> GameResult
+/// winit only allows creating windows while its event loop runs, which is why the game state
+/// is made by a function receiving the finished `Context` instead of being passed in:
+///
+/// ```rust,no_run
+/// # use ggez::{event, graphics, Context, ContextBuilder, GameResult};
+/// # struct MyGame;
+/// # impl MyGame { fn new(_ctx: &mut Context) -> GameResult<Self> { Ok(MyGame) } }
+/// # impl event::EventHandler for MyGame {
+/// #     fn update(&mut self, _ctx: &mut Context) -> GameResult { Ok(()) }
+/// #     fn draw(&mut self, _ctx: &mut Context) -> GameResult { Ok(()) }
+/// # }
+/// fn main() -> GameResult {
+///     let builder = ContextBuilder::new("my_game", "me");
+///     event::run(builder, |ctx| MyGame::new(ctx))
+/// }
+/// ```
+///
+/// Errors from creating the context or the state are returned from `run`. It does not try to
+/// do any framerate limiting; see the [`timer`](../timer/index.html) module for that.
+pub fn run<S, F>(builder: ContextBuilder, make_state: F) -> GameResult
+where
+    S: EventHandler<Context, GameError> + 'static,
+    F: FnOnce(&mut Context) -> GameResult<S> + 'static,
+{
+    run_custom(move |event_loop| builder.build(event_loop), make_state)
+}
+
+/// Like [`run`], for a custom context type (see `examples/custom_context.rs`): `make_context`
+/// creates the context once the event loop has started, usually with
+/// [`ContextBuilder::custom_build`].
+pub fn run_custom<S, C, E, MakeContext, MakeState>(
+    make_context: MakeContext,
+    make_state: MakeState,
+) -> GameResult
+where
+    S: EventHandler<C, E> + 'static,
+    E: std::fmt::Debug + 'static,
+    C: 'static
+        + HasMut<ContextFields>
+        + HasMut<GraphicsContext>
+        + HasMut<input::keyboard::KeyboardContext>
+        + HasMut<input::mouse::MouseContext>
+        + HasMut<GamepadContext>
+        + HasMut<crate::timer::TimeContext>,
+    MakeContext: FnOnce(&dyn ActiveEventLoop) -> GameResult<C> + 'static,
+    MakeState: FnOnce(&mut C) -> GameResult<S> + 'static,
+{
+    let event_loop = EventLoop::new()?;
+    // `run_app` takes a `'static` handler by value, so a startup error comes back through this
+    // shared slot. Everything runs on the main thread, so `Rc<RefCell<...>>` is enough.
+    let startup_error = Rc::new(RefCell::new(None));
+    let app = GgezApplicationHandler {
+        startup: Some(Startup {
+            make_context: Box::new(make_context),
+            make_state: Box::new(make_state),
+        }),
+        game: None,
+        startup_error: Rc::clone(&startup_error),
+    };
+
+    event_loop.run_app(app).map_err(GameError::EventLoopError)?;
+    let startup_error = startup_error.borrow_mut().take();
+    match startup_error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+/// Creates the context once the event loop allows creating a window.
+type MakeContextFn<C> = Box<dyn FnOnce(&dyn ActiveEventLoop) -> GameResult<C>>;
+/// Creates the game state from the new context.
+type MakeStateFn<S, C> = Box<dyn FnOnce(&mut C) -> GameResult<S>>;
+
+/// What `run` needs to start the game once the event loop allows creating a window.
+struct Startup<S, C> {
+    make_context: MakeContextFn<C>,
+    make_state: MakeStateFn<S, C>,
+}
+
+/// The winit handler: starting until the first `can_create_surfaces`, running after.
+struct GgezApplicationHandler<S, C, E>
 where
     S: EventHandler<C, E> + 'static,
     E: std::fmt::Debug,
@@ -273,18 +357,88 @@ where
         + HasMut<GamepadContext>
         + HasMut<crate::timer::TimeContext>,
 {
-    let mut app = GgezApplicationHandler {
-        ctx,
-        state,
-        _p: PhantomData,
-    };
-
-    event_loop
-        .run_app(&mut app)
-        .map_err(GameError::EventLoopError)
+    startup: Option<Startup<S, C>>,
+    game: Option<RunningGame<S, C, E>>,
+    /// An error from creating the context or the state, returned from `run`.
+    startup_error: Rc<RefCell<Option<GameError>>>,
 }
 
-struct GgezApplicationHandler<S, C, E>
+impl<S, C, E> ApplicationHandler for GgezApplicationHandler<S, C, E>
+where
+    S: EventHandler<C, E> + 'static,
+    E: std::fmt::Debug,
+    C: 'static
+        + HasMut<ContextFields>
+        + HasMut<GraphicsContext>
+        + HasMut<input::keyboard::KeyboardContext>
+        + HasMut<input::mouse::MouseContext>
+        + HasMut<GamepadContext>
+        + HasMut<crate::timer::TimeContext>,
+{
+    fn can_create_surfaces(&mut self, event_loop: &dyn ActiveEventLoop) {
+        // Only the first call creates the window and the game. Later calls (Android, after
+        // `destroy_surfaces`) will re-create the surface; see PLAN Phase 1 step 2.
+        let Some(startup) = self.startup.take() else {
+            return;
+        };
+        let started = (startup.make_context)(event_loop).and_then(|mut ctx| {
+            let state = (startup.make_state)(&mut ctx)?;
+            Ok((ctx, state))
+        });
+        match started {
+            Ok((ctx, state)) => {
+                self.game = Some(RunningGame {
+                    ctx,
+                    state,
+                    _p: PhantomData,
+                });
+                // Run frames continuously from now on (winit's default waits for events).
+                event_loop.set_control_flow(ControlFlow::Poll);
+            }
+            Err(error) => {
+                *self.startup_error.borrow_mut() = Some(error);
+                event_loop.exit();
+            }
+        }
+    }
+
+    fn new_events(&mut self, event_loop: &dyn ActiveEventLoop, cause: StartCause) {
+        if let Some(game) = &mut self.game {
+            game.new_events(event_loop, cause);
+        }
+    }
+
+    fn window_event(
+        &mut self,
+        event_loop: &dyn ActiveEventLoop,
+        window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        if let Some(game) = &mut self.game {
+            game.window_event(event_loop, window_id, event);
+        }
+    }
+
+    fn device_event(
+        &mut self,
+        event_loop: &dyn ActiveEventLoop,
+        device_id: Option<DeviceId>,
+        event: DeviceEvent,
+    ) {
+        if let Some(game) = &mut self.game {
+            game.device_event(event_loop, device_id, event);
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
+        if let Some(game) = &mut self.game {
+            game.about_to_wait(event_loop);
+        }
+    }
+}
+
+/// The running game: its context and state, and the per-event and per-frame logic.
+struct RunningGame<S, C, E>
 where
     S: EventHandler<C, E> + 'static,
     E: std::fmt::Debug,
@@ -301,7 +455,7 @@ where
     _p: PhantomData<E>,
 }
 
-impl<S, C, E> ApplicationHandler<()> for GgezApplicationHandler<S, C, E>
+impl<S, C, E> RunningGame<S, C, E>
 where
     S: EventHandler<C, E> + 'static,
     E: std::fmt::Debug,
@@ -313,7 +467,7 @@ where
         + HasMut<GamepadContext>
         + HasMut<crate::timer::TimeContext>,
 {
-    fn new_events(&mut self, event_loop: &ActiveEventLoop, _: StartCause) {
+    fn new_events(&mut self, event_loop: &dyn ActiveEventLoop, _: StartCause) {
         if HasMut::<ContextFields>::retrieve_mut(&mut self.ctx).quit_requested {
             let res = self.state.quit_event(&mut self.ctx);
             HasMut::<ContextFields>::retrieve_mut(&mut self.ctx).quit_requested = false;
@@ -337,13 +491,9 @@ where
         event_loop.set_control_flow(ControlFlow::Poll);
     }
 
-    fn resumed(&mut self, _event_loop: &ActiveEventLoop) {
-        // TODO create window
-    }
-
     fn window_event(
         &mut self,
-        event_loop: &ActiveEventLoop,
+        event_loop: &dyn ActiveEventLoop,
         mut window_id: WindowId,
         mut event: WindowEvent,
     ) {
@@ -353,7 +503,7 @@ where
         process_window_event(&mut self.ctx, &mut window_id, &mut event);
 
         match event {
-            WindowEvent::Resized(logical_size) => {
+            WindowEvent::SurfaceResized(logical_size) => {
                 let res = self.state.resize_event(
                     &mut self.ctx,
                     logical_size.width as f32,
@@ -422,6 +572,8 @@ where
                         let dpi::LogicalPosition { x, y } = pos.to_logical::<f32>(scale_factor);
                         (x, y)
                     }
+                    // `MouseScrollDelta` is `#[non_exhaustive]` in winit 0.31.
+                    _ => return,
                 };
                 let res = self.state.mouse_wheel_event(&mut self.ctx, x, y);
                 if catch_error(
@@ -432,11 +584,28 @@ where
                     ErrorOrigin::MouseWheelEvent,
                 ) {}
             }
-            WindowEvent::MouseInput {
+            // winit 0.31 reports mouse, touch and pen input as pointer events. Fingers go to
+            // `touch_event` (which emulates the mouse by default); mice and pens are the mouse.
+            WindowEvent::PointerButton {
+                state: element_state,
+                position,
+                button: ButtonSource::Touch { .. },
+                ..
+            } => {
+                let phase = match element_state {
+                    ElementState::Pressed => TouchPhase::Started,
+                    ElementState::Released => TouchPhase::Ended,
+                };
+                self.touch(event_loop, phase, position);
+            }
+            WindowEvent::PointerButton {
                 state: element_state,
                 button,
                 ..
             } => {
+                let Some(button) = button.mouse_button() else {
+                    return;
+                };
                 let position =
                     HasMut::<input::mouse::MouseContext>::retrieve_mut(&mut self.ctx).position();
                 match element_state {
@@ -472,7 +641,14 @@ where
                     }
                 }
             }
-            WindowEvent::CursorMoved { .. } => {
+            WindowEvent::PointerMoved {
+                position,
+                source: PointerSource::Touch { .. },
+                ..
+            } => {
+                self.touch(event_loop, TouchPhase::Moved, position);
+            }
+            WindowEvent::PointerMoved { .. } => {
                 let position =
                     HasMut::<input::mouse::MouseContext>::retrieve_mut(&mut self.ctx).position();
                 let delta =
@@ -492,22 +668,7 @@ where
                     ErrorOrigin::MouseMotionEvent,
                 ) {}
             }
-            WindowEvent::Touch(touch) => {
-                let res = self.state.touch_event(
-                    &mut self.ctx,
-                    touch.phase,
-                    touch.location.x,
-                    touch.location.y,
-                );
-                if catch_error(
-                    &mut self.ctx,
-                    res,
-                    &mut self.state,
-                    event_loop,
-                    ErrorOrigin::TouchEvent,
-                ) {}
-            }
-            WindowEvent::CursorEntered { device_id: _ } => {
+            WindowEvent::PointerEntered { kind, .. } if !is_touch(kind) => {
                 let res = self.state.mouse_enter_or_leave(&mut self.ctx, true);
                 if catch_error(
                     &mut self.ctx,
@@ -517,7 +678,7 @@ where
                     ErrorOrigin::MouseEnterOrLeave,
                 ) {}
             }
-            WindowEvent::CursorLeft { device_id: _ } => {
+            WindowEvent::PointerLeft { kind, .. } if !is_touch(kind) => {
                 let res = self.state.mouse_enter_or_leave(&mut self.ctx, false);
                 if catch_error(
                     &mut self.ctx,
@@ -533,10 +694,29 @@ where
         }
     }
 
+    /// Forwards a finger's touch to `touch_event`.
+    fn touch(
+        &mut self,
+        event_loop: &dyn ActiveEventLoop,
+        phase: TouchPhase,
+        position: dpi::PhysicalPosition<f64>,
+    ) {
+        let res = self
+            .state
+            .touch_event(&mut self.ctx, phase, position.x, position.y);
+        if catch_error(
+            &mut self.ctx,
+            res,
+            &mut self.state,
+            event_loop,
+            ErrorOrigin::TouchEvent,
+        ) {}
+    }
+
     fn device_event(
         &mut self,
-        event_loop: &ActiveEventLoop,
-        mut device_id: DeviceId,
+        event_loop: &dyn ActiveEventLoop,
+        mut device_id: Option<DeviceId>,
         mut event: DeviceEvent,
     ) {
         // If you are writing your own event loop, make sure to include
@@ -544,7 +724,7 @@ where
         // ggez's internal state however necessary.
         process_device_event(&mut self.ctx, &mut device_id, &mut event);
 
-        if let DeviceEvent::MouseMotion { delta } = event {
+        if let DeviceEvent::PointerMotion { delta } = event {
             let res = self
                 .state
                 .raw_mouse_motion_event(&mut self.ctx, delta.0, delta.1);
@@ -558,7 +738,7 @@ where
         }
     }
 
-    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
         // If you are writing your own event loop, make sure you include calls
         // to `TimeContext::tick()`, `KeyboardContext::save_keyboard_state()`,
         // `MouseContext::reset_delta()`, and `MouseContext::save_mouse_state()`.
@@ -680,7 +860,7 @@ fn catch_error<T, C, E, S>(
     ctx: &mut C,
     event_result: Result<T, E>,
     state: &mut S,
-    event_loop: &ActiveEventLoop,
+    event_loop: &dyn ActiveEventLoop,
     origin: ErrorOrigin,
 ) -> bool
 where
@@ -699,41 +879,20 @@ where
     false
 }
 
-/// Feeds an `Event` into the `Context` so it can update any internal
-/// state it needs to, such as detecting window resizes.  If you are
-/// rolling your own event loop, you should call this on the events
-/// you receive before processing them yourself.
-#[deprecated(
-    since = "0.10.0",
-    note = "Use `event::process_device_event` and `event::process_window_event` with a `winit::application::ApplicationHandler` instead."
-)]
-pub fn process_event<C>(ctx: &mut C, event: &mut Event<()>)
-where
-    C: HasMut<ContextFields>
-        + HasMut<GraphicsContext>
-        + HasMut<input::keyboard::KeyboardContext>
-        + HasMut<input::mouse::MouseContext>,
-{
-    match event {
-        Event::DeviceEvent { device_id, event } => {
-            process_device_event(ctx, device_id, event);
-        }
-        Event::WindowEvent { window_id, event } => {
-            process_window_event(ctx, window_id, event);
-        }
-        _ => (),
-    }
+/// True for finger touches. Mice and pens (tablet tools) are handled as the mouse.
+fn is_touch(kind: PointerKind) -> bool {
+    matches!(kind, PointerKind::Touch(_))
 }
 
 /// Feeds a `DeviceEvent` into the `Context` so it can update any internal
 /// state it needs to, such as detecting mouse movements.  If you are
 /// rolling your own event loop, you should call this on the events you
 /// receive before processing them yourself.
-pub fn process_device_event<C>(ctx: &mut C, _: &mut DeviceId, event: &mut DeviceEvent)
+pub fn process_device_event<C>(ctx: &mut C, _: &mut Option<DeviceId>, event: &mut DeviceEvent)
 where
     C: HasMut<input::mouse::MouseContext>,
 {
-    if let DeviceEvent::MouseMotion { delta } = event {
+    if let DeviceEvent::PointerMotion { delta } = event {
         let mouse = HasMut::<input::mouse::MouseContext>::retrieve_mut(ctx);
         mouse.handle_motion(delta.0, delta.1);
     }
@@ -751,24 +910,36 @@ where
         + HasMut<input::mouse::MouseContext>,
 {
     match event {
-        WindowEvent::Resized(_) => {
+        WindowEvent::SurfaceResized(_) => {
             let gfx = HasMut::<GraphicsContext>::retrieve_mut(ctx);
             gfx.on_resize();
         }
-        WindowEvent::CursorMoved {
+        // Finger touches update the mouse through `EventHandler::touch_event` instead.
+        WindowEvent::PointerMoved {
             position: physical_position,
+            source,
             ..
-        } => {
+        } if !matches!(source, PointerSource::Touch { .. }) => {
             let mouse = HasMut::<input::mouse::MouseContext>::retrieve_mut(ctx);
             mouse.handle_move(physical_position.x as f32, physical_position.y as f32);
         }
-        WindowEvent::MouseInput { button, state, .. } => {
+        // winit 0.31 no longer sends a `PointerMoved` after `PointerEntered`, so take the
+        // position from the enter event.
+        WindowEvent::PointerEntered {
+            position: physical_position,
+            kind,
+            ..
+        } if !is_touch(*kind) => {
             let mouse = HasMut::<input::mouse::MouseContext>::retrieve_mut(ctx);
-            let pressed = match state {
-                ElementState::Pressed => true,
-                ElementState::Released => false,
-            };
-            mouse.set_button(*button, pressed);
+            mouse.handle_move(physical_position.x as f32, physical_position.y as f32);
+        }
+        WindowEvent::PointerButton { button, state, .. }
+            if !matches!(button, ButtonSource::Touch { .. }) =>
+        {
+            if let Some(mouse_button) = button.clone().mouse_button() {
+                let mouse = HasMut::<input::mouse::MouseContext>::retrieve_mut(ctx);
+                mouse.set_button(mouse_button, *state == ElementState::Pressed);
+            }
         }
         WindowEvent::ModifiersChanged(mods) => {
             let keyboard = HasMut::<input::keyboard::KeyboardContext>::retrieve_mut(ctx);
@@ -781,17 +952,19 @@ where
             keyboard.set_physical_key(&event.physical_key, pressed);
         }
         WindowEvent::ScaleFactorChanged {
-            inner_size_writer, ..
+            surface_size_writer,
+            ..
         } => {
             let fields = HasMut::<ContextFields>::retrieve_mut(ctx);
             if !fields.conf.window_mode.resize_on_scale_factor_change {
                 // actively set the new_inner_size to be the desired size
                 // to stop winit from resizing our window
-                let _ =
-                    inner_size_writer.request_inner_size(winit::dpi::PhysicalSize::<u32>::from([
+                let _ = surface_size_writer.request_surface_size(
+                    winit::dpi::PhysicalSize::<u32>::from([
                         fields.conf.window_mode.width,
                         fields.conf.window_mode.height,
-                    ]));
+                    ]),
+                );
             }
         }
         _ => (),

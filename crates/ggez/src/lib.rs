@@ -107,19 +107,14 @@
 //! use ggez::graphics::{self, Color};
 //! use ggez::event::{self, EventHandler};
 //!
-//! fn main() {
-//!     // Make a Context.
-//!     let (mut ctx, event_loop) = ContextBuilder::new("my_game", "Cool Game Author")
-//!         .build()
-//!         .expect("aieee, could not create ggez context!");
+//! fn main() -> GameResult {
+//!     // Describe the Context.
+//!     let builder = ContextBuilder::new("my_game", "Cool Game Author");
 //!
-//!     // Create an instance of your event handler.
-//!     // Usually, you should provide it with the Context object to
-//!     // use when setting your game up.
-//!     let my_game = MyGame::new(&mut ctx);
-//!
-//!     // Run!
-//!     event::run(ctx, event_loop, my_game);
+//!     // Run! `run` creates the Context once the event loop has started, then calls
+//!     // this function to create an instance of your event handler. It gets the
+//!     // Context to use when setting your game up.
+//!     event::run(builder, |ctx| Ok(MyGame::new(ctx)))
 //! }
 //!
 //! struct MyGame {
