@@ -4,6 +4,7 @@
 //! with `add_context_fields`) and its constructors, so adding a feature means adding one
 //! module and one line in `context.rs`.
 
+pub mod audio;
 mod context;
 mod globals;
 pub mod graphics;

@@ -246,12 +246,18 @@ impl SourceState {
         // since it may do checking and data-type detection that is
         // redundant, but it's not super expensive.
         // See https://github.com/ggez/ggez/issues/98 for discussion
-        let decoder = rodio::Decoder::new(io::Cursor::new(self.data.clone())).unwrap();
+        let sound_data = self.data.clone();
+        let new_decoder = move || rodio::Decoder::new(io::Cursor::new(sound_data.clone())).unwrap();
 
         let source: Box<dyn rodio::Source + Send> = if self.repeat {
-            Box::new(decoder.repeat_infinite())
+            // rodio's `repeat_infinite()` goes through `Buffered`, which produces nothing for
+            // Ogg Vorbis: the decoder reports a 0-length first span until it has decoded a
+            // packet. Chaining fresh decoders avoids `Buffered` entirely.
+            Box::new(rodio::source::from_iter(std::iter::repeat_with(
+                new_decoder,
+            )))
         } else {
-            Box::new(decoder)
+            Box::new(new_decoder())
         };
 
         source

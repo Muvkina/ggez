@@ -5,7 +5,7 @@
 //! `TypeId`, so it can be borrowed back with `borrow_scoped` / `borrow_mut_scoped`.
 //!
 //! Scripts reach most of ctx through namespace fields (`ctx.time`, `ctx.keyboard`,
-//! `ctx.mouse`, `ctx.window`, `ctx.graphics`). Each namespace is a small userdata holding a
+//! `ctx.mouse`, `ctx.window`, `ctx.graphics`, `ctx.audio`). Each namespace is a small userdata holding a
 //! [`ContextHandle`]; its methods borrow `Context` only for the duration of one call.
 
 use ggez::Context;
@@ -14,7 +14,7 @@ use mlua::{
     Value,
 };
 
-use super::{graphics, input, time, window};
+use super::{audio, graphics, input, time, window};
 use crate::values::conversion_error;
 
 /// A handle to the ctx userdata.
@@ -69,6 +69,7 @@ pub(crate) fn register(lua: &Lua) -> LuaResult<()> {
         input::add_context_fields(registry);
         window::add_context_fields(registry);
         graphics::add_context_fields(registry);
+        audio::add_context_fields(registry);
         // The only method directly on ctx: it ends the game, not one feature's concern.
         registry.add_method_mut("request_quit", |_lua, ctx, ()| {
             ctx.request_quit();

@@ -63,6 +63,9 @@ export type Color = { r: number, g: number, b: number, a: number? }
 
 export type Vec2 = { x: number, y: number }
 
+-- Missing components default to 0. Used by spatial audio.
+export type Vec3 = { x: number, y: number, z: number? }
+
 export type Rect = { x: number, y: number, w: number, h: number }
 
 -- "fill", "line" (1px stroke), or a number for a stroke of that width.
@@ -351,6 +354,73 @@ declare extern type Window with
     function set_title(self, title: string): ()
 end
 
+-- The file contents of a sound, loaded once. One SoundData can feed many sources.
+declare extern type SoundData with
+end
+
+-- A playable sound. Created with ctx.audio:new_source / new_source_from_data.
+declare extern type Source with
+    -- Restarts the sound if it's already playing.
+    function play(self): ()
+    -- Queues playback after whatever is currently playing.
+    function play_later(self): ()
+    -- Plays to the end in the background. The source can't be used afterwards.
+    function play_detached(self): ()
+    function pause(self): ()
+    function resume(self): ()
+    function stop(self): ()
+    function is_playing(self): boolean
+    function is_paused(self): boolean
+    function is_stopped(self): boolean
+    function is_repeating(self): boolean
+    function volume(self): number
+    -- 0 or more; 1 is the original volume.
+    function set_volume(self, volume: number): ()
+    -- Takes effect on the next play().
+    function set_repeat(self, repeat_playback: boolean): ()
+    -- Playback speed ratio above 0 (1 = original); takes effect on the next play().
+    function set_pitch(self, pitch_ratio: number): ()
+    function set_fade_in(self, seconds: number): ()
+    -- Starts playback this far into the sound.
+    function set_start(self, seconds: number): ()
+    -- Seconds played since the last play().
+    function elapsed(self): number
+end
+
+-- A Source with a 3D position, heard through two "ears".
+declare extern type SpatialSource with
+    function play(self): ()
+    function play_later(self): ()
+    function play_detached(self): ()
+    function pause(self): ()
+    function resume(self): ()
+    function stop(self): ()
+    function is_playing(self): boolean
+    function is_paused(self): boolean
+    function is_stopped(self): boolean
+    function is_repeating(self): boolean
+    function volume(self): number
+    function set_volume(self, volume: number): ()
+    function set_repeat(self, repeat_playback: boolean): ()
+    function set_pitch(self, pitch_ratio: number): ()
+    function set_fade_in(self, seconds: number): ()
+    function set_start(self, seconds: number): ()
+    function elapsed(self): number
+    function set_position(self, position: Vec3): ()
+    function set_ears(self, left_ear: Vec3, right_ear: Vec3): ()
+end
+
+-- ctx.audio. Paths are inside the resource filesystem, e.g. "/pew.ogg".
+declare extern type Audio with
+    function new_source(self, path: string): Source
+    function new_sound_data(self, path: string): SoundData
+    function new_source_from_data(self, sound_data: SoundData): Source
+    function new_spatial_source(self, path: string): SpatialSource
+    function new_spatial_source_from_data(self, sound_data: SoundData): SpatialSource
+    -- Fire-and-forget: plays sound_data once in the background (volume defaults to 1).
+    function play(self, sound_data: SoundData, volume: number?): ()
+end
+
 -- ctx.graphics: constructors for graphics objects.
 declare extern type Graphics with
     -- Images
@@ -395,6 +465,7 @@ declare extern type Context with
     mouse: Mouse
     window: Window
     graphics: Graphics
+    audio: Audio
 
     -- Ends the game at the start of the next frame.
     function request_quit(self): ()

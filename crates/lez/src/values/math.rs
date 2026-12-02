@@ -1,6 +1,6 @@
 //! Vectors and rectangles as Lua tables.
 
-use ggez::glam::Vec2;
+use ggez::glam::{Vec2, Vec3};
 use ggez::graphics::Rect;
 use mlua::{FromLua, IntoLua, Lua, Result as LuaResult, Table, Value};
 
@@ -17,6 +17,21 @@ impl FromLua for LVec2 {
         Ok(LVec2(Vec2::new(
             read_number(&table, "x", 0.0)?,
             read_number(&table, "y", 0.0)?,
+        )))
+    }
+}
+
+/// A `Vec3` as the Lua table `{ x, y, z }` (missing components default to 0). Used for spatial
+/// audio now and 3D later.
+pub struct LVec3(pub Vec3);
+
+impl FromLua for LVec3 {
+    fn from_lua(value: Value, lua: &Lua) -> LuaResult<Self> {
+        let table = Table::from_lua(value, lua)?;
+        Ok(LVec3(Vec3::new(
+            read_number(&table, "x", 0.0)?,
+            read_number(&table, "y", 0.0)?,
+            read_number(&table, "z", 0.0)?,
         )))
     }
 }
@@ -62,6 +77,17 @@ mod tests {
     fn vec2_rejects_non_tables() {
         let lua = Lua::new();
         assert!(lua.load("return 5").eval::<LVec2>().is_err());
+    }
+
+    #[test]
+    fn vec3_from_table_with_defaults() {
+        let lua = Lua::new();
+        let vector = lua
+            .load("return { x = 1, z = 3 }")
+            .eval::<LVec3>()
+            .unwrap()
+            .0;
+        assert_eq!(vector, Vec3::new(1.0, 0.0, 3.0));
     }
 
     #[test]

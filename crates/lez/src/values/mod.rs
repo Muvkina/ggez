@@ -10,7 +10,7 @@ mod names;
 
 pub use color::{LColor, parse_hex_color};
 pub use draw_param::{LDrawMode, LDrawParam};
-pub use math::{LRect, LVec2};
+pub use math::{LRect, LVec2, LVec3};
 pub(crate) use names::{key_code, mouse_button};
 
 use mlua::{Error as LuaError, Result as LuaResult, Table, Value};
