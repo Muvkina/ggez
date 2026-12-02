@@ -10,10 +10,16 @@ local dragon_img
 
 
 function setup(ctx: Context)
+    local supported_resolutions = ctx.window:supported_resolutions()
+    ctx.window:set_resizable(true)
+    ctx.window:set_drawable_size({ x = supported_resolutions[1][1], y = supported_resolutions[1][2]})
+    ctx.window:set_fullscreen("windowed")
+    -- ctx.window:set_mode({borderless = true})
     dragon_img = ctx.graphics:new_image("/dragon1.png")
 end
 
 function update(ctx: Context)
+    print(ctx.window:position()[1])
     circle.position.x += circle.velocity.x * ctx.time:delta()
     circle.position.y += circle.velocity.y * ctx.time:delta()
 end

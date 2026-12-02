@@ -1,11 +1,13 @@
 //! `ctx.keyboard` and `ctx.mouse` (touch and motion are added here as they're bound).
 
-use ggez::Context;
+use ggez::input::mouse::{set_cursor_grabbed, set_cursor_type, set_position};
 use ggez::winit::keyboard::PhysicalKey;
+use ggez::{Context, input::mouse::set_cursor_hidden};
 use mlua::{UserData, UserDataFields, UserDataMethods};
 
 use super::context::{ContextHandle, add_namespace};
-use crate::values::{key_code, mouse_button};
+use crate::error::GameResultExt;
+use crate::values::{LCursorIcon, LVec2, key_code, mouse_button};
 
 /// The `ctx.keyboard` namespace. Keys are physical keys named by winit `KeyCode` variant
 /// (`"KeyA"`, `"Space"`, `"ArrowLeft"`, ...), so they don't depend on the keyboard layout.
@@ -54,6 +56,20 @@ impl UserData for MouseApi {
         methods.add_method("is_just_released", |lua, this, button_name: String| {
             let button = mouse_button(lua, button_name)?;
             this.0.with(|ctx| ctx.mouse.button_just_released(button))
+        });
+        methods.add_method("set_visible", |_lua, this, visible: bool| {
+            this.0.with_mut(|ctx| set_cursor_hidden(ctx, visible))
+        });
+        methods.add_method("set_grabbed", |_lua, this, grabbed: bool| {
+            this.0
+                .with_mut(|ctx| set_cursor_grabbed(ctx, grabbed))?
+                .lua()
+        });
+        methods.add_method("set_cursor", |_lua, this, icon_name: LCursorIcon| {
+            this.0.with_mut(|ctx| set_cursor_type(ctx, icon_name.0))
+        });
+        methods.add_method("set_position", |_lua, this, position: LVec2| {
+            this.0.with_mut(|ctx| set_position(ctx, position.0))?.lua()
         });
     }
 }
