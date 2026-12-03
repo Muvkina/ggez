@@ -337,6 +337,17 @@ pub struct ShaderParams<Uniforms: AsStd140> {
 }
 
 impl<Uniforms: AsStd140> ShaderParams<Uniforms> {
+    /// The bind group, layout and offset a canvas binds at group 3.
+    pub(crate) fn binding(&self) -> (wgpu::BindGroup, wgpu::BindGroupLayout, u32) {
+        (
+            self.bind_group
+                .clone()
+                .expect("set when ShaderParams is built"),
+            self.layout.clone().expect("set when ShaderParams is built"),
+            self.buffer_offset,
+        )
+    }
+
     // this is how many times the uniforms can be updated in one frame before a new buffer needs to be allocated.
     // this is preemptive - if the user never updates then this is a waste, but if the user updates very often in any given frame then we'll have too many buffers + bind groups
     // therefore, TODO: make this number user customizable?

@@ -15,6 +15,8 @@ struct Uniforms {
     color: vec4<f32>,
     model_transform: mat4x4<f32>,
     camera_transform: mat4x4<f32>,
+    // From the draw's AlphaMode: fragments with a lower alpha are discarded (0 keeps all).
+    alpha_cutoff: f32,
 }
 
 struct DrawParam {
@@ -70,5 +72,9 @@ fn vs_main(
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    return in.color * in.vertex_color * textureSample(t, s, in.tex_coord);
+    let color = in.color * in.vertex_color * textureSample(t, s, in.tex_coord);
+    if color.a < uniforms.alpha_cutoff {
+        discard;
+    }
+    return color;
 }

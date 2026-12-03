@@ -100,6 +100,10 @@ pub struct GraphicsContext {
     /// Set when a host app reports a new size during a frame; applied by the next `begin_frame`,
     /// because the surface can't be reconfigured while a frame holds one of its textures.
     external_resize_pending: bool,
+
+    /// Counts `begin_frame` calls. Instance arrays use it to tell whether their GPU buffers may
+    /// already be used by a draw recorded earlier in the same frame.
+    pub(crate) frame_number: u64,
 }
 
 impl GraphicsContext {
@@ -478,6 +482,7 @@ impl GraphicsContext {
 
             bind_group: None,
             external_resize_pending: false,
+            frame_number: 0,
         };
 
         this.set_window_mode(&conf.window_mode)?;
@@ -729,6 +734,7 @@ impl GraphicsContext {
                 "cannot begin a new frame while another frame is still in progress; call end_frame first",
             )));
         }
+        self.frame_number += 1;
         if self.external_resize_pending {
             self.external_resize_pending = false;
             self.on_resize();

@@ -134,8 +134,8 @@ param)` method
 - [*] P1 `set_scissor_rect(rect)` / `scissor_rect()` / `set_default_scissor_rect()`
 - [*] P1 `set_blend_mode(name)` / `blend_mode()`: CamelCase names (`"Alpha"`, `"Add"`, ...)
 - [*] P1 `set_sampler("Nearest" | "Linear")` / `set_default_sampler()`
-- [ ] P1 `draw_textured_mesh(mesh, image, param)`. Deferred: PLAN Phase 1 step 8 consolidates
-      the canvas internals it touches; bind after that, with the 3D bindings.
+- [ ] P1 `draw_textured_mesh(mesh, image, param)`. Unblocked (PLAN Phase 1 step 8 done
+      2026-12-03); bind with the 3D bindings.
 - [ ] P2 `draw` for `InstanceArray` and `Quad`. Deferred with section 14.
 - [ ] P2 `set_projection` / `mul_projection` / `projection`. Deferred: needs the matrix value
       type the 3D bindings define.
@@ -216,7 +216,8 @@ param)` method
 
 ## 14. InstanceArray (P2)
 
-Deferred until after PLAN Phase 1 step 8, which consolidates the 2D/3D instance internals.
+Unblocked: PLAN Phase 1 step 8 (done 2026-12-03) consolidated the 2D/3D instance internals
+(`graphics/instance_buffer.rs`); the public `InstanceArray` API didn't change.
 
 - [ ] `ctx.graphics:new_instance_array(image?)` / ordered variant
 - [ ] `push(param)`, `set(params)`, `update(index, param)`, `clear()`
@@ -225,7 +226,8 @@ Deferred until after PLAN Phase 1 step 8, which consolidates the 2D/3D instance 
 
 ## 15. Shaders / Sampler / BlendMode (P2)
 
-Shaders are deferred until after PLAN Phase 1 step 8, and need the dynamic-uniform design.
+Shaders are unblocked by PLAN Phase 1 step 8 (done 2026-12-03); they still need the
+dynamic-uniform design.
 
 - [ ] `ShaderBuilder` from WGSL source or paths -> `Shader` userdata
 - [ ] Shader parameters: needs a design for dynamic uniforms (fixed layout or a Lua schema)

@@ -33,12 +33,15 @@ pub(crate) mod instance3d;
 pub(crate) mod internal_canvas3d;
 
 pub(crate) mod canvas;
+pub(crate) mod canvas_core;
+pub(crate) mod canvas_state;
 /// Module for the graphics context dealing with wgpu
 pub mod context;
 pub(crate) mod draw;
 pub(crate) mod gpu;
 pub(crate) mod image;
 pub(crate) mod instance;
+pub(crate) mod instance_buffer;
 pub(crate) mod internal_canvas;
 pub(crate) mod mesh;
 #[cfg(feature = "3d")]

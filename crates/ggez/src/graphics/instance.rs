@@ -1,19 +1,13 @@
-use crate::{context::Has, graphics::gpu::bind_group::BindGroupBuilder, GameError, GameResult};
+use crate::context::Has;
 
 use super::{
     context::GraphicsContext,
     draw::{DrawParam, DrawUniforms, Std140DrawUniforms},
-    internal_canvas::InstanceArrayView,
+    instance_buffer::{InstanceArrayView, InstanceBuffer},
     Canvas, Draw, Drawable, Image, Mesh, Rect, WgpuContext,
 };
 use crevice::std140::AsStd140;
-use std::{
-    cmp::Ordering,
-    sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
-        Mutex,
-    },
-};
+use std::cmp::Ordering;
 
 const DEFAULT_CAPACITY: usize = 16;
 
@@ -22,17 +16,13 @@ const DEFAULT_CAPACITY: usize = 16;
 /// Traditionally known as a "batch".
 #[derive(Debug)]
 pub struct InstanceArray {
-    pub(crate) buffer: Mutex<wgpu::Buffer>,
-    pub(crate) indices: Mutex<wgpu::Buffer>,
-    pub(crate) bind_group: Mutex<wgpu::BindGroup>,
-    pub(crate) bind_layout: wgpu::BindGroupLayout,
+    pub(crate) storage: InstanceBuffer<DrawParam, Std140DrawUniforms>,
     pub(crate) image: Image,
-    pub(crate) ordered: bool,
-    dirty: AtomicBool,
-    capacity: AtomicUsize,
-    uniforms: Vec<Std140DrawUniforms>,
-    params: Vec<DrawParam>,
-    sort_by: fn(&DrawParam, &DrawParam) -> Ordering,
+}
+
+/// An instance's uniform: its transform and color (image scaling is applied in the shader).
+fn instance_uniform(param: &DrawParam) -> Std140DrawUniforms {
+    DrawUniforms::from_param(param, None).as_std140()
 }
 
 impl InstanceArray {
@@ -43,198 +33,60 @@ impl InstanceArray {
     ///
     /// This constructor is `unordered` meaning instances will be drawn by their push/index order. Use [`InstanceArray::new_ordered`] to order by z-value.
     pub fn new(gfx: &impl Has<GraphicsContext>, image: impl Into<Option<Image>>) -> Self {
-        let gfx = gfx.retrieve();
-        InstanceArray::new_wgpu(
-            &gfx.wgpu,
-            gfx.instance_bind_layout.clone(),
-            image.into().unwrap_or_else(|| gfx.white_image.clone()),
-            DEFAULT_CAPACITY,
-            false,
-        )
+        InstanceArray::with_order(gfx.retrieve(), image.into(), false)
     }
 
     /// See [`InstanceArray::new`] for details.
     ///
     /// This constructor is `ordered` meaning instances will be drawn by their z-value at a slight performance cost. Use [`InstanceArray::new`] to order by index.
     pub fn new_ordered(gfx: &impl Has<GraphicsContext>, image: impl Into<Option<Image>>) -> Self {
-        let gfx = gfx.retrieve();
-        InstanceArray::new_wgpu(
-            &gfx.wgpu,
-            gfx.instance_bind_layout.clone(),
-            image.into().unwrap_or_else(|| gfx.white_image.clone()),
-            DEFAULT_CAPACITY,
-            true,
-        )
+        InstanceArray::with_order(gfx.retrieve(), image.into(), true)
     }
 
-    fn new_wgpu(
-        wgpu: &WgpuContext,
-        bind_layout: wgpu::BindGroupLayout,
-        image: Image,
-        capacity: usize,
-        ordered: bool,
-    ) -> Self {
-        assert!(capacity > 0);
-
-        let buffer = wgpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: DrawUniforms::std140_size_static() as u64 * capacity as u64,
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::COPY_DST
-                | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-
-        let indices = wgpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: if ordered {
-                std::mem::size_of::<u32>() as u64 * capacity as u64
-            } else {
-                4 // min for layout
-            },
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::COPY_SRC
-                | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
-        let bind_group = BindGroupBuilder::new()
-            .buffer(
-                &buffer,
-                0,
-                wgpu::ShaderStages::VERTEX,
-                wgpu::BufferBindingType::Storage { read_only: true },
-                false,
-                None,
-            )
-            .buffer(
-                &indices,
-                0,
-                wgpu::ShaderStages::VERTEX,
-                wgpu::BufferBindingType::Storage { read_only: true },
-                false,
-                None,
-            );
-        let bind_group = wgpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &bind_layout,
-            entries: bind_group.entries(),
-        });
-
-        let uniforms = Vec::with_capacity(capacity);
-        let params = Vec::with_capacity(capacity);
-
+    fn with_order(gfx: &GraphicsContext, image: Option<Image>, ordered: bool) -> Self {
         InstanceArray {
-            buffer: Mutex::new(buffer),
-            indices: Mutex::new(indices),
-            bind_group: Mutex::new(bind_group),
-            bind_layout,
-            image,
-            ordered,
-            dirty: AtomicBool::new(false),
-            capacity: AtomicUsize::new(capacity),
-            uniforms,
-            params,
-            sort_by: |a, b| a.z.cmp(&b.z),
+            storage: InstanceBuffer::new(
+                &gfx.wgpu,
+                gfx.instance_bind_layout.clone(),
+                DEFAULT_CAPACITY,
+                ordered,
+                |first, second| first.z.cmp(&second.z),
+                instance_uniform,
+            ),
+            image: image.unwrap_or_else(|| gfx.white_image.clone()),
         }
     }
 
     /// Resets all the instance data to a set of `DrawParam`.
     pub fn set(&mut self, instances: impl IntoIterator<Item = DrawParam>) {
-        self.dirty.store(true, SeqCst);
-        self.params.clear();
-        self.params.extend(instances);
-        self.uniforms.clear();
-        self.uniforms.extend(
-            self.params
-                .iter()
-                .map(|x| DrawUniforms::from_param(x, None).as_std140()),
-        );
+        self.storage.set(instances);
     }
 
     /// Pushes a new instance onto the end.
     pub fn push(&mut self, instance: DrawParam) {
-        self.dirty.store(true, SeqCst);
-        self.uniforms
-            .push(DrawUniforms::from_param(&instance, None).as_std140());
-        self.params.push(instance);
+        self.storage.push(instance);
     }
 
     /// Updates an existing instance at a given index, if it is valid.
     pub fn update(&mut self, index: u32, instance: DrawParam) {
-        if let Some((uniform, param)) = self
-            .uniforms
-            .get_mut(index as usize)
-            .and_then(|x| Some((x, self.params.get_mut(index as usize)?)))
-        {
-            self.dirty.store(true, SeqCst);
-            *uniform = DrawUniforms::from_param(&instance, None).as_std140();
-            *param = instance;
-        }
+        self.storage.update(index, instance);
     }
 
     /// Clears all instance data.
     pub fn clear(&mut self) {
-        // don't need to set dirty here
-        self.uniforms.clear();
-        self.params.clear();
+        self.storage.clear();
     }
 
     /// Returns whether the instance data has been changed without being flushed (i.e., uploaded to the GPU).
     #[inline]
     pub fn is_dirty(&self) -> bool {
-        self.dirty.load(SeqCst)
+        self.storage.is_dirty()
     }
 
     /// Returns an immutable slice of all the instance data in this [`InstanceArray`].
     #[inline]
     pub fn instances(&self) -> &[DrawParam] {
-        &self.params
-    }
-
-    pub(crate) fn flush_wgpu(&self, wgpu: &WgpuContext) -> GameResult {
-        if !self.dirty.load(SeqCst) {
-            return Ok(());
-        } else {
-            self.dirty.store(false, SeqCst);
-        }
-
-        let len = self.uniforms.len();
-        //if len > self.capacity.load(SeqCst) {
-        let mut resized = InstanceArray::new_wgpu(
-            wgpu,
-            self.bind_layout.clone(),
-            self.image.clone(),
-            len,
-            self.ordered,
-        );
-        *self.buffer.lock().map_err(|_| GameError::LockError)? =
-            resized.buffer.get_mut().unwrap().clone();
-        *self.indices.lock().map_err(|_| GameError::LockError)? =
-            resized.indices.get_mut().unwrap().clone();
-        *self.bind_group.lock().map_err(|_| GameError::LockError)? =
-            resized.bind_group.get_mut().unwrap().clone();
-        self.capacity.store(len, SeqCst);
-        //}
-
-        wgpu.queue.write_buffer(
-            &self.buffer.lock().unwrap(),
-            0,
-            bytemuck::cast_slice(self.uniforms.as_slice()),
-        );
-
-        if self.ordered {
-            let mut sorted: Vec<_> = self.params.iter().enumerate().collect();
-            sorted.sort_by(|(_, a), (_, b)| (self.sort_by)(a, b));
-            let indices: Vec<_> = sorted.iter().map(|(i, _)| *i as u32).collect();
-            wgpu.queue.write_buffer(
-                &self.indices.lock().unwrap(),
-                0,
-                bytemuck::cast_slice(indices.as_slice()),
-            );
-        }
-
-        Ok(())
+        self.storage.params()
     }
 
     /// Changes the capacity of this `InstanceArray` while preserving instances.
@@ -244,26 +96,8 @@ impl InstanceArray {
     /// # Panics
     /// Panics if `new_capacity` is 0.
     pub fn resize(&mut self, gfx: &impl Has<GraphicsContext>, new_capacity: usize) {
-        assert!(new_capacity > 0);
-
         let gfx: &GraphicsContext = gfx.retrieve();
-        let resized = InstanceArray::new_wgpu(
-            &gfx.wgpu,
-            self.bind_layout.clone(),
-            self.image.clone(),
-            new_capacity,
-            self.ordered,
-        );
-        self.buffer = resized.buffer;
-        self.indices = resized.indices;
-        self.bind_group = resized.bind_group;
-
-        self.capacity.store(new_capacity, SeqCst);
-        self.dirty.store(true, SeqCst);
-        self.uniforms.truncate(new_capacity);
-        self.params.truncate(new_capacity);
-        self.uniforms.reserve(new_capacity - self.uniforms.len());
-        self.params.reserve(new_capacity - self.params.len());
+        self.storage.resize(&gfx.wgpu, new_capacity);
     }
 
     /// Returns this `InstanceArray`'s associated `image`.
@@ -277,7 +111,7 @@ impl InstanceArray {
     /// was automatically resized, the greatest length of instances.
     #[inline]
     pub fn capacity(&self) -> usize {
-        self.capacity.load(SeqCst)
+        self.storage.capacity()
     }
 
     /// Sets the sorting function for the final draw order of the instance array.
@@ -286,14 +120,26 @@ impl InstanceArray {
     /// By default, draws will be sorted by the Z index of [`DrawParam`].
     #[inline]
     pub fn set_sort_by(&mut self, sort_by: fn(&DrawParam, &DrawParam) -> Ordering) {
-        self.sort_by = sort_by;
+        self.storage.set_sort_by(sort_by);
+    }
+
+    /// Uploads changed instances and returns what a canvas draw records. `frame_number` is the
+    /// drawing canvas's `GraphicsContext::frame_number`.
+    pub(crate) fn prepare_draw(&self, wgpu: &WgpuContext, frame_number: u64) -> InstanceArrayView {
+        // The buffer locks are only held to swap or clone a handle, which can't panic.
+        self.storage
+            .flush(wgpu, frame_number)
+            .expect("instance buffer locks are never poisoned");
+        self.storage
+            .view(self.image.clone())
+            .expect("instance buffer locks are never poisoned")
     }
 
     /// Returns the bounds after applying instance transforms, or `None` if empty.
     /// Excludes the outer transform passed to [`Canvas::draw_instanced_mesh`].
     pub fn bounding_box(&self, mesh: &Mesh) -> Option<Rect> {
         let bounds = mesh.bounding_box();
-        self.params
+        self.instances()
             .iter()
             .map(|param| {
                 let transform = param.transform.to_bare_matrix_glam();
@@ -319,15 +165,15 @@ impl InstanceArray {
 impl Drawable for InstanceArray {
     fn draw(&self, canvas: &mut Canvas, param: impl Into<DrawParam>) {
         // Only flush (and then push a draw) if there are any instances to draw.
-        // This guards against attempts to create empty buffers in `new_wgpu`, see #1168.
+        // This guards against attempts to create empty buffers, see #1168.
         if self.instances().is_empty() {
             return;
         }
-        self.flush_wgpu(&canvas.wgpu).unwrap();
+        let instances = self.prepare_draw(&canvas.wgpu, canvas.frame_number);
         canvas.push_draw(
             Draw::MeshInstances {
                 mesh: canvas.default_resources().mesh.clone(),
-                instances: InstanceArrayView::from_instances(self).unwrap(),
+                instances,
                 scale: true,
             },
             param.into(),

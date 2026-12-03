@@ -3,6 +3,8 @@ struct DrawUniforms {
     // src_rect: vec4<f32>,
     model_transform: mat4x4<f32>,
     camera_transform: mat4x4<f32>,
+    // From the draw's AlphaMode: fragments with a lower alpha are discarded (0 keeps all).
+    alpha_cutoff: f32,
 }
 
 @group(0) @binding(0)
@@ -50,6 +52,9 @@ fn vs_main(
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     var tex = textureSample(t, s, in.tex_coord);
+    if tex.a < uniforms.alpha_cutoff {
+        discard;
+    }
     return tex;
     // return mix(tex, vec4<f32>(in.color.xyz, 1.0), in.color.w) * in.vertex_color;
 }

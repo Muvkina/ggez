@@ -1,33 +1,57 @@
-use crate::graphics::default_shader;
 use crevice::std140::AsStd140;
 
 use crate::{
     context::{Has, HasMut},
-    GameError, GameResult,
+    GameResult,
 };
 
 use super::{
-    internal_canvas3d::{screen_to_mat, InstanceArrayView3d, InternalCanvas3d},
+    canvas_state::{CanvasCommon, SharedDrawState},
+    instance_buffer::InstanceArrayView,
+    internal_canvas3d::InternalCanvas3d,
     BlendMode, Color, DrawParam3d, Drawable3d, GraphicsContext, Image, Mesh3d, Rect, Sampler,
     ScreenImage, Shader, ShaderParams, WgpuContext,
 };
 use std::{cmp::Ordering, sync::Arc};
 
-/// Alpha mode is how to render a given draw. Opaque has no transparency, discard discards transparent pixels under a certain value. Blend will blend them
+/// How a 3D draw treats transparency.
+///
+/// The default is `Discard { cutoff: 5 }`: pixels under half opacity are left out, and the rest
+/// are drawn without blending.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AlphaMode {
     /// Render this mesh with no transparency
     Opaque,
-    /// Render this mesh a transparency cutoff
+    /// Leave out pixels with an alpha below the cutoff, and draw the rest without blending
+    /// (alpha testing). Suits cut-out textures like leaves and fences, and needs no sorting.
     Discard {
-        /// What transparency to start discarding at. This will be converted to floats so 0 would be 0.0 1 would be 0.1 and so on
+        /// The alpha below which pixels are left out, in tenths: 5 is 0.5, 10 discards
+        /// everything that isn't fully opaque. Values outside 0..=10 are clamped.
         cutoff: i8,
     },
-    /// Render this mesh with transparency
+    /// Blend the mesh with what's behind it using `blend_mode`. Nothing is discarded, and the
+    /// depth buffer is still written, so draw blended meshes after opaque ones and back to front
+    /// (for example with `Canvas3d::set_sort_by`).
     Blend {
         /// The blend mode used when the mesh is transparent
         blend_mode: BlendMode,
     },
+}
+
+impl Default for AlphaMode {
+    fn default() -> Self {
+        AlphaMode::Discard { cutoff: 5 }
+    }
+}
+
+impl AlphaMode {
+    /// The alpha below which fragments are discarded: 0 (none) except for `Discard`.
+    pub(crate) fn alpha_cutoff(self) -> f32 {
+        match self {
+            AlphaMode::Discard { cutoff } => (f32::from(cutoff) / 10.0).clamp(0.0, 1.0),
+            AlphaMode::Opaque | AlphaMode::Blend { .. } => 0.0,
+        }
+    }
 }
 
 /// Canvas3d are the main method of drawing 3d meshes in ggez.
@@ -37,21 +61,19 @@ pub enum AlphaMode {
 ///
 // note:
 //   Canvas3d does not draw anything itself. It is merely a state-tracking and draw-reordering wrapper around InternalCanvas3d, which does the actual
-// drawing.
+// drawing. What it shares with `Canvas` (target, shader, sampler, projection, scissor) is in
+// `CanvasCommon`.
 #[derive(Debug)]
 pub struct Canvas3d {
     pub(crate) wgpu: Arc<WgpuContext>,
+    /// `GraphicsContext::frame_number` when the canvas was created (see `InstanceBuffer::flush`).
+    pub(crate) frame_number: u64,
     pub(crate) defaults: DefaultResources3d,
+    common: CanvasCommon,
     draws: Vec<DrawCommand3d>,
-    state: DrawState3d,
-    original_state: DrawState3d,
-    screen: Option<Rect>,
+    alpha_mode: AlphaMode,
     sort_by: fn(&DrawParam3d, &DrawParam3d) -> Ordering,
-
-    target: Image,
     target_depth: Image,
-    resolve: Option<Image>,
-    clear: Option<Color>,
 }
 
 impl Canvas3d {
@@ -112,16 +134,7 @@ impl Canvas3d {
     /// `clear` will set the image initially to the given color, if a color is provided, or keep it as is, if it's `None`.
     pub fn from_frame(gfx: &impl Has<GraphicsContext>, clear: impl Into<Option<Color>>) -> Self {
         let gfx = gfx.retrieve();
-        // these unwraps will never fail
-        let samples = gfx.frame_msaa_image.as_ref().unwrap().samples();
-        let (target, resolve) = if samples > 1 {
-            (
-                gfx.frame_msaa_image.clone().unwrap(),
-                Some(gfx.frame_image.clone().unwrap()),
-            )
-        } else {
-            (gfx.frame_image.clone().unwrap(), None)
-        };
+        let (target, resolve) = CanvasCommon::frame_target(gfx);
         Canvas3d::new(gfx, target, resolve, clear.into())
     }
 
@@ -131,56 +144,32 @@ impl Canvas3d {
         resolve: Option<Image>,
         clear: Option<Color>,
     ) -> Self {
-        let depth = Image::new_depth_canvas_image(gfx, target.width(), target.height(), 1);
-
+        // The depth attachment needs the same sample count as the color target (MSAA).
+        let target_depth =
+            Image::new_depth_canvas_image(gfx, target.width(), target.height(), target.samples());
         let gfx = gfx.retrieve();
-
-        let state = DrawState3d {
-            shader: default_shader(),
-            params: None,
-            sampler: Sampler::default(),
-            projection: glam::Mat4::IDENTITY.into(),
-            alpha_mode: AlphaMode::Discard { cutoff: 5 },
-            scissor_rect: (0, 0, target.width(), target.height()),
-        };
-
-        let screen = Rect {
-            x: 0.,
-            y: 0.,
-            w: target.width() as _,
-            h: target.height() as _,
-        };
-
-        let mut this = Canvas3d {
+        Canvas3d {
             wgpu: gfx.wgpu.clone(),
-            draws: vec![],
-            state: state.clone(),
-            original_state: state,
-            screen: Some(screen),
-            sort_by: |a, b| a.z.cmp(&b.z),
-
-            target,
-            target_depth: depth,
-            resolve,
-            clear,
+            frame_number: gfx.frame_number,
             defaults: DefaultResources3d::new(gfx),
-        };
-
-        this.set_screen_coordinates(screen);
-
-        this
+            common: CanvasCommon::new(target, resolve, clear),
+            draws: vec![],
+            alpha_mode: AlphaMode::default(),
+            sort_by: |first, second| first.z.cmp(&second.z),
+            target_depth,
+        }
     }
 
     /// Sets the shader to use when drawing meshes.
     #[inline]
     pub fn set_shader(&mut self, shader: &Shader) {
-        self.state.shader = shader.clone();
+        self.common.set_shader(shader);
     }
 
     /// Returns the current shader being used when drawing meshes.
     #[inline]
     pub fn shader(&self) -> Shader {
-        self.state.shader.clone()
+        self.common.state.shader.clone()
     }
 
     /// Sets the shader parameters to use when drawing meshes.
@@ -188,11 +177,7 @@ impl Canvas3d {
     /// **Bound to bind group 3.**
     #[inline]
     pub fn set_shader_params<Uniforms: AsStd140>(&mut self, params: &ShaderParams<Uniforms>) {
-        self.state.params = Some((
-            params.bind_group.clone().unwrap(/* always Some */),
-            params.layout.clone().unwrap(/* always Some */),
-            params.buffer_offset,
-        ));
+        self.common.set_shader_params(params);
     }
 
     /// Resets the active mesh shader to the default.
@@ -201,8 +186,7 @@ impl Canvas3d {
     /// reset to the default of `None`.
     #[inline]
     pub fn set_default_shader(&mut self) {
-        self.state.shader = default_shader();
-        self.state.params = None;
+        self.common.set_default_shader();
     }
 
     /// Sets the active sampler used to sample images.
@@ -210,13 +194,13 @@ impl Canvas3d {
     /// Use `set_sampler(Sampler::nearest_clamp())` for drawing pixel art graphics without blurring them.
     #[inline]
     pub fn set_sampler(&mut self, sampler: impl Into<Sampler>) {
-        self.state.sampler = sampler.into();
+        self.common.state.sampler = sampler.into();
     }
 
     /// Returns the currently active sampler used to sample images.
     #[inline]
     pub fn sampler(&self) -> Sampler {
-        self.state.sampler
+        self.common.state.sampler
     }
 
     /// Resets the active sampler to the default.
@@ -227,21 +211,23 @@ impl Canvas3d {
         self.set_sampler(Sampler::default());
     }
 
-    /// Sets the active blend mode used when drawing meshes.
+    /// Draws the following meshes blended with `blend_mode`: a shortcut for
+    /// `set_alpha_mode(AlphaMode::Blend { blend_mode })`.
     #[inline]
     pub fn set_blend_mode(&mut self, blend_mode: BlendMode) {
-        self.state.alpha_mode = AlphaMode::Blend { blend_mode };
-    }
-    /// Sets the active blend mode used when drawing meshes. NOTE: This does not currently affect the shader code or pipeline outside of AlphaMode::Depth
-    #[inline]
-    pub fn set_alpha_mode(&mut self, alpha_mode: AlphaMode) {
-        self.state.alpha_mode = alpha_mode;
+        self.alpha_mode = AlphaMode::Blend { blend_mode };
     }
 
-    /// Returns the currently active blend mode used when drawing meshes.
+    /// Sets how the following meshes treat transparency (see [`AlphaMode`]).
+    #[inline]
+    pub fn set_alpha_mode(&mut self, alpha_mode: AlphaMode) {
+        self.alpha_mode = alpha_mode;
+    }
+
+    /// Returns how meshes currently treat transparency.
     #[inline]
     pub fn alpha_mode(&self) -> AlphaMode {
-        self.state.alpha_mode
+        self.alpha_mode
     }
 
     /// Sets the raw projection matrix to the given homogeneous
@@ -250,22 +236,18 @@ impl Canvas3d {
     /// a good source is this: <http://ncase.me/matrix/>
     #[inline]
     pub fn set_projection(&mut self, proj: impl Into<mint::ColumnMatrix4<f32>>) {
-        self.state.projection = proj.into();
-        self.screen = None;
+        self.common.set_projection(proj);
     }
 
     /// Gets a copy of the canvas3d's raw projection matrix.
     #[inline]
     pub fn projection(&self) -> mint::ColumnMatrix4<f32> {
-        self.state.projection
+        self.common.state.projection
     }
 
     /// Premultiplies the given transformation matrix with the current projection matrix.
     pub fn mul_projection(&mut self, transform: impl Into<mint::ColumnMatrix4<f32>>) {
-        self.set_projection(
-            glam::Mat4::from(transform.into()) * glam::Mat4::from(self.state.projection),
-        );
-        self.screen = None;
+        self.common.mul_projection(transform);
     }
 
     /// Sets the bounds of the screen viewport. This is a shortcut for `set_projection`
@@ -281,8 +263,7 @@ impl Canvas3d {
     /// and that plus its w and h will define the bottom-right corner.
     #[inline]
     pub fn set_screen_coordinates(&mut self, rect: Rect) {
-        self.set_projection(screen_to_mat(rect));
-        self.screen = Some(rect);
+        self.common.set_screen_coordinates(rect);
     }
 
     /// Returns the boudns of the screen viewport, iff the projection was last set with
@@ -290,7 +271,7 @@ impl Canvas3d {
     /// `mul_projection`, `None` will be returned.
     #[inline]
     pub fn screen_coordinates(&self) -> Option<Rect> {
-        self.screen
+        self.common.screen_coordinates()
     }
 
     /// Sets the scissor rectangle used when drawing. Nothing will be drawn to the canvas
@@ -299,44 +280,20 @@ impl Canvas3d {
     /// Note: The rectangle is in pixel coordinates, and therefore the values will be rounded towards zero.
     #[inline]
     pub fn set_scissor_rect(&mut self, rect: Rect) -> GameResult {
-        if rect.w as u32 == 0 || rect.h as u32 == 0 {
-            return Err(GameError::RenderError(String::from(
-                "the scissor rectangle size must be larger than zero.",
-            )));
-        }
-
-        let image_size = (self.target.width(), self.target.height());
-        if rect.x as u32 >= image_size.0 || rect.y as u32 >= image_size.1 {
-            return Err(GameError::RenderError(String::from(
-                "the scissor rectangle cannot start outside the canvas image.",
-            )));
-        }
-
-        // clamp the scissor rectangle to the target image size
-        let rect_width = u32::min(image_size.0 - rect.x as u32, rect.w as u32);
-        let rect_height = u32::min(image_size.1 - rect.y as u32, rect.h as u32);
-
-        self.state.scissor_rect = (rect.x as u32, rect.y as u32, rect_width, rect_height);
-
-        Ok(())
+        self.common.set_scissor_rect(rect)
     }
 
-    /// Returns the scissor rectangle as set by [`Canvas::set_scissor_rect`].
+    /// Returns the scissor rectangle as set by [`Canvas3d::set_scissor_rect`].
     #[inline]
     pub fn scissor_rect(&self) -> Rect {
-        Rect::new(
-            self.state.scissor_rect.0 as f32,
-            self.state.scissor_rect.1 as f32,
-            self.state.scissor_rect.2 as f32,
-            self.state.scissor_rect.3 as f32,
-        )
+        self.common.scissor_rect()
     }
 
     /// Resets the scissorr rectangle back to the original value. This will effectively disable any
     /// scissoring.
     #[inline]
     pub fn set_default_scissor_rect(&mut self) {
-        self.state.scissor_rect = self.original_state.scissor_rect;
+        self.common.set_default_scissor_rect();
     }
 
     /// Sets the sorting function for the final draw order of the canvas.
@@ -364,76 +321,38 @@ impl Canvas3d {
 
     #[inline]
     pub(crate) fn push_draw(&mut self, draw: Draw3d, param: DrawParam3d) {
-        self.draws.push(DrawCommand3d {
-            state: self.state.clone(),
-            draw,
-            param,
-        });
+        let state = self.current_state();
+        self.draws.push(DrawCommand3d { state, draw, param });
+    }
+
+    fn current_state(&self) -> DrawState3d {
+        DrawState3d {
+            shared: self.common.state.clone(),
+            alpha_mode: self.alpha_mode,
+        }
     }
 
     fn finalize(&mut self, gfx: &mut GraphicsContext) -> GameResult {
-        let mut canvas = if let Some(resolve) = &self.resolve {
-            InternalCanvas3d::from_msaa(gfx, self.clear, &self.target, &self.target_depth, resolve)?
-        } else {
-            InternalCanvas3d::from_image(gfx, self.clear, &self.target, &self.target_depth)?
-        };
+        let mut canvas =
+            InternalCanvas3d::new(gfx, self.common.pass_target(Some(&self.target_depth)))?;
 
-        let mut state = self.state.clone();
-
-        // apply initial state
-        canvas.set_shader(state.shader.clone());
-        if let Some((bind_group, layout, offset)) = &state.params {
-            canvas.set_shader_params(bind_group.clone(), layout.clone(), *offset);
-        }
-
-        canvas.set_sampler(state.sampler);
+        // Apply the canvas's current state first, then only what changes between draws.
+        let mut state = self.current_state();
+        state.shared.apply(None, &mut canvas);
         canvas.set_alpha_mode(state.alpha_mode);
-        canvas.set_projection(state.projection);
-
-        if state.scissor_rect.2 > 0 && state.scissor_rect.3 > 0 {
-            canvas.set_scissor_rect(state.scissor_rect);
-        }
 
         self.draws
-            .sort_by(|a, b| (self.sort_by)(&a.param, &b.param));
+            .sort_by(|first, second| (self.sort_by)(&first.param, &second.param));
 
-        canvas.update_uniform(&self.draws);
-
-        for (idx, draw) in self.draws.iter().enumerate() {
-            if draw.state.shader != state.shader {
-                canvas.set_shader(draw.state.shader.clone());
-            }
-
-            if draw.state.params != state.params {
-                if let Some((bind_group, layout, offset)) = &draw.state.params {
-                    canvas.set_shader_params(bind_group.clone(), layout.clone(), *offset);
-                } else {
-                    canvas.reset_shader_params();
-                }
-            }
-
-            if draw.state.sampler != state.sampler {
-                canvas.set_sampler(draw.state.sampler);
-            }
-
-            if draw.state.alpha_mode != state.alpha_mode {
-                canvas.set_alpha_mode(draw.state.alpha_mode);
-            }
-
-            if draw.state.projection != state.projection {
-                canvas.set_projection(draw.state.projection);
-            }
-
-            if draw.state.scissor_rect != state.scissor_rect {
-                canvas.set_scissor_rect(draw.state.scissor_rect);
-            }
-
+        for draw in &self.draws {
+            draw.state.shared.apply(Some(&state.shared), &mut canvas);
+            canvas.set_alpha_mode(draw.state.alpha_mode);
             state = draw.state.clone();
 
             match &draw.draw {
                 Draw3d::Mesh { mesh } => {
                     let image = mesh.texture.as_ref().unwrap_or(&self.defaults.image);
-                    canvas.draw_mesh(mesh, image, idx);
+                    canvas.draw_mesh(mesh, image, draw.param);
                 }
                 Draw3d::MeshInstances { mesh, instances } => {
                     canvas.draw_mesh_instances(mesh, instances, draw.param)?
@@ -442,19 +361,15 @@ impl Canvas3d {
         }
 
         canvas.finish();
-
         Ok(())
     }
 }
 
+/// The state recorded with each draw: the part shared with `Canvas`, plus the alpha mode.
 #[derive(Debug, Clone)]
 pub(crate) struct DrawState3d {
-    shader: Shader,
-    params: Option<(wgpu::BindGroup, wgpu::BindGroupLayout, u32)>,
-    sampler: Sampler,
-    pub(crate) projection: mint::ColumnMatrix4<f32>,
-    alpha_mode: AlphaMode,
-    scissor_rect: (u32, u32, u32, u32),
+    pub(crate) shared: SharedDrawState,
+    pub(crate) alpha_mode: AlphaMode,
 }
 
 /// Rendered version of mesh slimmed down
@@ -484,7 +399,7 @@ pub(crate) enum Draw3d {
     },
     MeshInstances {
         mesh: RenderedMesh3d,
-        instances: InstanceArrayView3d,
+        instances: InstanceArrayView,
     },
 }
 

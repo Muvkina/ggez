@@ -64,6 +64,9 @@
   `timer::sleep` does nothing in a browser, and in a browser `Filesystem::new` starts empty (no
   game or user folders; resources come from `ContextBuilder::add_zipfile_bytes`). On the web,
   `event::run` returns right away and logs startup errors instead of returning them.
+- `Canvas`/`Canvas3d` and `InstanceArray`/`InstanceArray3d` share their internals (render pass,
+  draw state, pipelines, instance buffers) instead of keeping two copies. Their public APIs are
+  unchanged.
 - Folders added with `ContextBuilder::add_resource_path` are searched before the default
   resource folders and the user's data/config folders, so a file the game writes can't hide one
   of its resources.
@@ -72,6 +75,20 @@
 
 ## Fixed
 
+- 3D: `AlphaMode` now has an effect. `Blend { blend_mode }` (and `Canvas3d::set_blend_mode`) blends
+  with that mode, `Opaque` and `Discard` draw without blending, and `Discard { cutoff }` leaves out
+  pixels with an alpha below `cutoff / 10` (the default `Discard { cutoff: 5 }` is now alpha
+  testing at 0.5 instead of alpha blending). Custom 3D shaders get a new last uniform field,
+  `alpha_cutoff: f32`.
+- 3D meshes drawn after instanced draws (by z order), or on GPUs whose uniform alignment isn't
+  256 bytes, no longer read another draw's transform, and a `Canvas3d` with more than 4096 mesh
+  draws no longer panics (each draw now writes its own uniforms).
+- `Canvas3d` works with MSAA (its depth image now has the target's sample count).
+- `InstanceArray3d` instance and array colors are applied (instanced 3D draws used the
+  non-instanced fragment shader).
+- Instance arrays reuse their GPU buffers when they're big enough, instead of creating new ones
+  on every change (a second change within one frame still gets new buffers, so earlier draws in
+  that frame keep their data).
 - After a fatal error (`on_error` returning `true`), `update` no longer keeps running for more
   frames while winit shuts down its event loop.
 - No more wgpu panic ("non-existent resource SurfaceId") when the game stops because of an error

@@ -2,11 +2,14 @@ use crevice::std140::AsStd140;
 
 use crate::{
     context::{Has, HasMut},
-    GameError, GameResult,
+    GameResult,
 };
 
 use super::{
-    internal_canvas::{screen_to_mat, InstanceArrayView, InternalCanvas},
+    canvas_core::ShaderParamsBinding,
+    canvas_state::{CanvasCommon, SharedDrawState},
+    instance_buffer::InstanceArrayView,
+    internal_canvas::InternalCanvas,
     BlendMode, Color, DrawParam, Drawable, GraphicsContext, Image, InstanceArray, Mesh, Rect,
     Sampler, ScreenImage, Shader, ShaderParams, Text, WgpuContext,
 };
@@ -21,20 +24,21 @@ use std::{cmp::Ordering, sync::Arc};
 /// Canvases *do not* automatically batch draws. To used batched (instanced) drawing, refer to [`InstanceArray`].
 // note:
 //   Canvas does not draw anything itself. It is merely a state-tracking and draw-reordering wrapper around InternalCanvas, which does the actual
-// drawing.
+// drawing. What it shares with `Canvas3d` (target, shader, sampler, projection, scissor) is in
+// `CanvasCommon`.
 #[derive(Debug)]
 pub struct Canvas {
     pub(crate) wgpu: Arc<WgpuContext>,
+    /// `GraphicsContext::frame_number` when the canvas was created (see `InstanceBuffer::flush`).
+    pub(crate) frame_number: u64,
+    common: CanvasCommon,
     draws: Vec<DrawCommand>,
-    state: DrawState,
-    original_state: DrawState,
-    screen: Option<Rect>,
+    text_shader: Shader,
+    text_params: Option<ShaderParamsBinding>,
+    blend_mode: BlendMode,
+    premul_text: bool,
     defaults: DefaultResources,
     sort_by: fn(&DrawParam, &DrawParam) -> Ordering,
-
-    target: Image,
-    resolve: Option<Image>,
-    clear: Option<Color>,
 
     // This will be removed after queue_text and draw_queued_text have been removed.
     pub(crate) queued_texts: Vec<(Text, mint::Point2<f32>, Option<Color>)>,
@@ -98,16 +102,7 @@ impl Canvas {
     /// `clear` will set the image initially to the given color, if a color is provided, or keep it as is, if it's `None`.
     pub fn from_frame(gfx: &impl Has<GraphicsContext>, clear: impl Into<Option<Color>>) -> Self {
         let gfx = gfx.retrieve();
-        // these unwraps will never fail
-        let samples = gfx.frame_msaa_image.as_ref().unwrap().samples();
-        let (target, resolve) = if samples > 1 {
-            (
-                gfx.frame_msaa_image.clone().unwrap(),
-                Some(gfx.frame_image.clone().unwrap()),
-            )
-        } else {
-            (gfx.frame_image.clone().unwrap(), None)
-        };
+        let (target, resolve) = CanvasCommon::frame_target(gfx);
         Canvas::new(gfx, target, resolve, clear.into())
     }
 
@@ -118,59 +113,31 @@ impl Canvas {
         clear: Option<Color>,
     ) -> Self {
         let gfx = gfx.retrieve();
-
-        let defaults = DefaultResources::new(gfx);
-
-        let state = DrawState {
-            shader: default_shader(),
-            params: None,
+        Canvas {
+            wgpu: gfx.wgpu.clone(),
+            frame_number: gfx.frame_number,
+            common: CanvasCommon::new(target, resolve, clear),
+            draws: vec![],
             text_shader: default_text_shader(),
             text_params: None,
-            sampler: Sampler::default(),
             blend_mode: BlendMode::ALPHA,
             premul_text: true,
-            projection: glam::Mat4::IDENTITY.into(),
-            scissor_rect: (0, 0, target.width(), target.height()),
-        };
-
-        let screen = Rect {
-            x: 0.,
-            y: 0.,
-            w: target.width() as _,
-            h: target.height() as _,
-        };
-
-        let mut this = Canvas {
-            wgpu: gfx.wgpu.clone(),
-            draws: vec![],
-            state: state.clone(),
-            original_state: state,
-            screen: Some(screen),
-            defaults,
-            sort_by: |a, b| a.z.cmp(&b.z),
-
-            target,
-            resolve,
-            clear,
-
+            defaults: DefaultResources::new(gfx),
+            sort_by: |first, second| first.z.cmp(&second.z),
             queued_texts: Vec::new(),
-        };
-
-        this.set_screen_coordinates(screen);
-
-        this
+        }
     }
 
     /// Sets the shader to use when drawing meshes.
     #[inline]
     pub fn set_shader(&mut self, shader: &Shader) {
-        self.state.shader = shader.clone();
+        self.common.set_shader(shader);
     }
 
     /// Returns the current shader being used when drawing meshes.
     #[inline]
     pub fn shader(&self) -> Shader {
-        self.state.shader.clone()
+        self.common.state.shader.clone()
     }
 
     /// Sets the shader parameters to use when drawing meshes.
@@ -178,23 +145,19 @@ impl Canvas {
     /// **Bound to bind group 3.**
     #[inline]
     pub fn set_shader_params<Uniforms: AsStd140>(&mut self, params: &ShaderParams<Uniforms>) {
-        self.state.params = Some((
-            params.bind_group.clone().unwrap(/* always Some */),
-            params.layout.clone().unwrap(/* always Some */),
-            params.buffer_offset,
-        ));
+        self.common.set_shader_params(params);
     }
 
     /// Sets the shader to use when drawing text.
     #[inline]
     pub fn set_text_shader(&mut self, shader: Shader) {
-        self.state.text_shader = shader;
+        self.text_shader = shader;
     }
 
     /// Returns the current text shader being used when drawing text.
     #[inline]
     pub fn text_shader(&self) -> Shader {
-        self.state.text_shader.clone()
+        self.text_shader.clone()
     }
 
     /// Sets the shader parameters to use when drawing text.
@@ -205,11 +168,7 @@ impl Canvas {
         &mut self,
         params: &ShaderParams<Uniforms>,
     ) -> GameResult {
-        self.state.text_params = Some((
-            params.bind_group.clone().unwrap(/* always Some */),
-            params.layout.clone().unwrap(/* always Some */),
-            params.buffer_offset,
-        ));
+        self.text_params = Some(params.binding());
         Ok(())
     }
 
@@ -219,8 +178,7 @@ impl Canvas {
     /// reset to the default of `None`.
     #[inline]
     pub fn set_default_shader(&mut self) {
-        self.state.shader = default_shader();
-        self.state.params = None;
+        self.common.set_default_shader();
     }
 
     /// Resets the active text shader to the default.
@@ -229,8 +187,8 @@ impl Canvas {
     /// also be reset to the default of `None`.
     #[inline]
     pub fn set_default_text_shader(&mut self) {
-        self.state.text_shader = default_text_shader();
-        self.state.text_params = None;
+        self.text_shader = default_text_shader();
+        self.text_params = None;
     }
 
     /// Sets the active sampler used to sample images.
@@ -238,13 +196,13 @@ impl Canvas {
     /// Use `set_sampler(Sampler::nearest_clamp())` for drawing pixel art graphics without blurring them.
     #[inline]
     pub fn set_sampler(&mut self, sampler: impl Into<Sampler>) {
-        self.state.sampler = sampler.into();
+        self.common.state.sampler = sampler.into();
     }
 
     /// Returns the currently active sampler used to sample images.
     #[inline]
     pub fn sampler(&self) -> Sampler {
-        self.state.sampler
+        self.common.state.sampler
     }
 
     /// Resets the active sampler to the default.
@@ -258,20 +216,20 @@ impl Canvas {
     /// Sets the active blend mode used when drawing images.
     #[inline]
     pub fn set_blend_mode(&mut self, blend_mode: BlendMode) {
-        self.state.blend_mode = blend_mode;
+        self.blend_mode = blend_mode;
     }
 
     /// Returns the currently active blend mode used when drawing images.
     #[inline]
     pub fn blend_mode(&self) -> BlendMode {
-        self.state.blend_mode
+        self.blend_mode
     }
 
     /// Selects whether text will be drawn with [`BlendMode::PREMULTIPLIED`] when the current blend
     /// mode is [`BlendMode::ALPHA`]. This is `true` by default.
     #[inline]
     pub fn set_premultiplied_text(&mut self, premultiplied_text: bool) {
-        self.state.premul_text = premultiplied_text;
+        self.premul_text = premultiplied_text;
     }
 
     /// Sets the raw projection matrix to the given homogeneous
@@ -279,22 +237,18 @@ impl Canvas {
     /// a good source is this: <http://ncase.me/matrix/>
     #[inline]
     pub fn set_projection(&mut self, proj: impl Into<mint::ColumnMatrix4<f32>>) {
-        self.state.projection = proj.into();
-        self.screen = None;
+        self.common.set_projection(proj);
     }
 
     /// Gets a copy of the canvas's raw projection matrix.
     #[inline]
     pub fn projection(&self) -> mint::ColumnMatrix4<f32> {
-        self.state.projection
+        self.common.state.projection
     }
 
     /// Premultiplies the given transformation matrix with the current projection matrix.
     pub fn mul_projection(&mut self, transform: impl Into<mint::ColumnMatrix4<f32>>) {
-        self.set_projection(
-            glam::Mat4::from(transform.into()) * glam::Mat4::from(self.state.projection),
-        );
-        self.screen = None;
+        self.common.mul_projection(transform);
     }
 
     /// Sets the bounds of the screen viewport. This is a shortcut for `set_projection`
@@ -310,8 +264,7 @@ impl Canvas {
     /// and that plus its w and h will define the bottom-right corner.
     #[inline]
     pub fn set_screen_coordinates(&mut self, rect: Rect) {
-        self.set_projection(screen_to_mat(rect));
-        self.screen = Some(rect);
+        self.common.set_screen_coordinates(rect);
     }
 
     /// Returns the boudns of the screen viewport, iff the projection was last set with
@@ -319,7 +272,7 @@ impl Canvas {
     /// `mul_projection`, `None` will be returned.
     #[inline]
     pub fn screen_coordinates(&self) -> Option<Rect> {
-        self.screen
+        self.common.screen_coordinates()
     }
 
     /// Sets the scissor rectangle used when drawing. Nothing will be drawn to the canvas
@@ -328,44 +281,20 @@ impl Canvas {
     /// Note: The rectangle is in pixel coordinates, and therefore the values will be rounded towards zero.
     #[inline]
     pub fn set_scissor_rect(&mut self, rect: Rect) -> GameResult {
-        if rect.w as u32 == 0 || rect.h as u32 == 0 {
-            return Err(GameError::RenderError(String::from(
-                "the scissor rectangle size must be larger than zero.",
-            )));
-        }
-
-        let image_size = (self.target.width(), self.target.height());
-        if rect.x as u32 >= image_size.0 || rect.y as u32 >= image_size.1 {
-            return Err(GameError::RenderError(String::from(
-                "the scissor rectangle cannot start outside the canvas image.",
-            )));
-        }
-
-        // clamp the scissor rectangle to the target image size
-        let rect_width = u32::min(image_size.0 - rect.x as u32, rect.w as u32);
-        let rect_height = u32::min(image_size.1 - rect.y as u32, rect.h as u32);
-
-        self.state.scissor_rect = (rect.x as u32, rect.y as u32, rect_width, rect_height);
-
-        Ok(())
+        self.common.set_scissor_rect(rect)
     }
 
     /// Returns the scissor rectangle as set by [`Canvas::set_scissor_rect`].
     #[inline]
     pub fn scissor_rect(&self) -> Rect {
-        Rect::new(
-            self.state.scissor_rect.0 as f32,
-            self.state.scissor_rect.1 as f32,
-            self.state.scissor_rect.2 as f32,
-            self.state.scissor_rect.3 as f32,
-        )
+        self.common.scissor_rect()
     }
 
     /// Resets the scissorr rectangle back to the original value. This will effectively disable any
     /// scissoring.
     #[inline]
     pub fn set_default_scissor_rect(&mut self) {
-        self.state.scissor_rect = self.original_state.scissor_rect;
+        self.common.set_default_scissor_rect();
     }
 
     /// Sets the sorting function for the final draw order of the canvas.
@@ -408,11 +337,11 @@ impl Canvas {
         instances: &InstanceArray,
         param: impl Into<DrawParam>,
     ) {
-        instances.flush_wgpu(&self.wgpu).unwrap(); // Will only fail if you can't lock the buffers shouldn't happen
+        let instances = instances.prepare_draw(&self.wgpu, self.frame_number);
         self.push_draw(
             Draw::MeshInstances {
                 mesh,
-                instances: InstanceArrayView::from_instances(instances).unwrap(),
+                instances,
                 scale: false,
             },
             param.into(),
@@ -433,92 +362,32 @@ impl Canvas {
 
     #[inline]
     pub(crate) fn push_draw(&mut self, draw: Draw, param: DrawParam) {
-        self.draws.push(DrawCommand {
-            state: self.state.clone(),
-            draw,
-            param,
-        });
+        let state = self.current_state();
+        self.draws.push(DrawCommand { state, draw, param });
+    }
+
+    fn current_state(&self) -> DrawState {
+        DrawState {
+            shared: self.common.state.clone(),
+            text_shader: self.text_shader.clone(),
+            text_params: self.text_params.clone(),
+            blend_mode: self.blend_mode,
+            premul_text: self.premul_text,
+        }
     }
 
     fn finalize(&mut self, gfx: &mut GraphicsContext) -> GameResult {
-        let mut canvas = if let Some(resolve) = &self.resolve {
-            InternalCanvas::from_msaa(gfx, self.clear, &self.target, resolve)?
-        } else {
-            InternalCanvas::from_image(gfx, self.clear, &self.target)?
-        };
+        let mut canvas = InternalCanvas::new(gfx, self.common.pass_target(None))?;
 
-        let mut state = self.state.clone();
-
-        // apply initial state
-        canvas.set_shader(state.shader.clone());
-        if let Some((bind_group, layout, offset)) = &state.params {
-            canvas.set_shader_params(bind_group.clone(), layout.clone(), *offset);
-        }
-
-        canvas.set_text_shader(state.text_shader.clone());
-        if let Some((bind_group, layout, offset)) = &state.text_params {
-            canvas.set_text_shader_params(bind_group.clone(), layout.clone(), *offset);
-        }
-
-        canvas.set_sampler(state.sampler);
-        canvas.set_blend_mode(state.blend_mode);
-        canvas.set_projection(state.projection);
-        canvas.set_premultiplied_text(state.premul_text);
-
-        if state.scissor_rect.2 > 0 && state.scissor_rect.3 > 0 {
-            canvas.set_scissor_rect(state.scissor_rect);
-        }
+        // Apply the canvas's current state first, then only what changes between draws.
+        let mut state = self.current_state();
+        Self::apply_state(&mut canvas, &state, None);
 
         self.draws
-            .sort_by(|a, b| (self.sort_by)(&a.param, &b.param));
+            .sort_by(|first, second| (self.sort_by)(&first.param, &second.param));
 
         for draw in &self.draws {
-            // track state and apply to InternalCanvas if changed
-
-            if draw.state.shader != state.shader {
-                canvas.set_shader(draw.state.shader.clone());
-            }
-
-            if draw.state.params != state.params {
-                if let Some((bind_group, layout, offset)) = &draw.state.params {
-                    canvas.set_shader_params(bind_group.clone(), layout.clone(), *offset);
-                } else {
-                    canvas.reset_shader_params();
-                }
-            }
-
-            if draw.state.text_shader != state.text_shader {
-                canvas.set_text_shader(draw.state.text_shader.clone());
-            }
-
-            if draw.state.text_params != state.text_params {
-                if let Some((bind_group, layout, offset)) = &draw.state.text_params {
-                    canvas.set_text_shader_params(bind_group.clone(), layout.clone(), *offset);
-                } else {
-                    canvas.reset_text_shader_params();
-                }
-            }
-
-            if draw.state.sampler != state.sampler {
-                canvas.set_sampler(draw.state.sampler);
-            }
-
-            if draw.state.blend_mode != state.blend_mode {
-                canvas.set_blend_mode(draw.state.blend_mode);
-            }
-
-            if draw.state.premul_text != state.premul_text {
-                canvas.set_premultiplied_text(draw.state.premul_text);
-            }
-
-            if draw.state.projection != state.projection {
-                canvas.set_projection(draw.state.projection);
-            }
-
-            if draw.state.scissor_rect != state.scissor_rect {
-                canvas.set_scissor_rect(draw.state.scissor_rect);
-            }
-
+            Self::apply_state(&mut canvas, &draw.state, Some(&state));
             state = draw.state.clone();
 
             match &draw.draw {
@@ -535,22 +404,43 @@ impl Canvas {
         }
 
         canvas.finish();
-
         Ok(())
+    }
+
+    /// Applies `next` to `canvas`: all of it when `previous` is `None`, otherwise what changed.
+    fn apply_state<'a>(
+        canvas: &mut InternalCanvas<'a>,
+        next: &DrawState,
+        previous: Option<&DrawState>,
+    ) {
+        next.shared
+            .apply(previous.map(|previous| &previous.shared), canvas);
+        let changed = |field_differs: fn(&DrawState, &DrawState) -> bool| {
+            previous.is_none_or(|previous| field_differs(previous, next))
+        };
+        if changed(|previous, next| previous.text_shader != next.text_shader) {
+            canvas.set_text_shader(next.text_shader.clone());
+        }
+        if changed(|previous, next| previous.text_params != next.text_params) {
+            canvas.set_text_shader_params(next.text_params.clone());
+        }
+        if changed(|previous, next| previous.blend_mode != next.blend_mode) {
+            canvas.set_blend_mode(next.blend_mode);
+        }
+        if changed(|previous, next| previous.premul_text != next.premul_text) {
+            canvas.set_premultiplied_text(next.premul_text);
+        }
     }
 }
 
+/// The state recorded with each draw: the part shared with `Canvas3d`, plus text and blending.
 #[derive(Debug, Clone)]
 struct DrawState {
-    shader: Shader,
-    params: Option<(wgpu::BindGroup, wgpu::BindGroupLayout, u32)>,
+    shared: SharedDrawState,
     text_shader: Shader,
-    text_params: Option<(wgpu::BindGroup, wgpu::BindGroupLayout, u32)>,
-    sampler: Sampler,
+    text_params: Option<ShaderParamsBinding>,
     blend_mode: BlendMode,
     premul_text: bool,
-    projection: mint::ColumnMatrix4<f32>,
-    scissor_rect: (u32, u32, u32, u32),
 }
 
 #[derive(Debug)]
