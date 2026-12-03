@@ -88,7 +88,7 @@ function quit_event(ctx: Context): boolean?
 end
 
 function draw(ctx: Context)
-    local canvas = ctx.graphics:new_canvas(ggez.color_from_hex("#202030"))
+    local canvas = ctx.graphics:new_canvas(ggez.Color.from_hex("#202030"))
 
     local lines = {
         "Type here: " .. typed_text .. "_",

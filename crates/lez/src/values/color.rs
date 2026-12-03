@@ -1,36 +1,43 @@
-//! `Color` <-> `{ r, g, b, a? }` with 0..1 components.
+//! `Color` as the `ggez.Color` value `{ r, g, b, a }` with 0..1 components.
 
 use ggez::graphics::Color;
-use mlua::{Error as LuaError, FromLua, IntoLua, Lua, Result as LuaResult, Value};
+use mlua::{Error as LuaError, FromLua, IntoLua, Lua, Result as LuaResult, Table, Value};
 
-use super::{conversion_error, read_number};
+use super::value_types::{ValueType, checked_value_table, new_value_table, read_value_field};
 
-/// A ggez `Color` as the Lua table `{ r, g, b, a? }`. Components are 0..1 and alpha
-/// defaults to 1. Hex strings go through `ggez.color_from_hex` instead.
+/// A ggez `Color` as a `ggez.Color` value. Components are 0..1; `ggez.Color.new` defaults
+/// alpha to 1, so every value has all four. Hex strings go through `ggez.Color.from_hex`.
 pub struct LColor(pub Color);
 
+impl LColor {
+    /// The `ggez.Color` value for this color, as a table (`IntoLua` wraps it in a `Value`).
+    pub(crate) fn to_value_table(&self, lua: &Lua) -> LuaResult<Table> {
+        let color = self.0;
+        let fields = [
+            ("r", color.r),
+            ("g", color.g),
+            ("b", color.b),
+            ("a", color.a),
+        ];
+        new_value_table(lua, ValueType::Color, &fields)
+    }
+}
+
 impl FromLua for LColor {
-    fn from_lua(value: Value, _lua: &Lua) -> LuaResult<Self> {
-        match value {
-            Value::Table(table) => Ok(LColor(Color::new(
-                read_number(&table, "r", 0.0)?,
-                read_number(&table, "g", 0.0)?,
-                read_number(&table, "b", 0.0)?,
-                read_number(&table, "a", 1.0)?,
-            ))),
-            other => Err(conversion_error(&other, "Color")),
-        }
+    fn from_lua(value: Value, lua: &Lua) -> LuaResult<Self> {
+        let table = checked_value_table(value, lua, ValueType::Color)?;
+        Ok(LColor(Color::new(
+            read_value_field(&table, "r", ValueType::Color)?,
+            read_value_field(&table, "g", ValueType::Color)?,
+            read_value_field(&table, "b", ValueType::Color)?,
+            read_value_field(&table, "a", ValueType::Color)?,
+        )))
     }
 }
 
 impl IntoLua for LColor {
     fn into_lua(self, lua: &Lua) -> LuaResult<Value> {
-        let table = lua.create_table()?;
-        table.set("r", self.0.r)?;
-        table.set("g", self.0.g)?;
-        table.set("b", self.0.b)?;
-        table.set("a", self.0.a)?;
-        Ok(Value::Table(table))
+        self.to_value_table(lua).map(Value::Table)
     }
 }
 
@@ -53,34 +60,47 @@ pub fn parse_hex_color(text: &str) -> LuaResult<Color> {
 mod tests {
     use super::*;
 
+    use crate::values::value_types::lua_with_value_types;
+
     fn color_from_script(lua: &Lua, script: &str) -> LuaResult<Color> {
         lua.load(script).eval::<LColor>().map(|color| color.0)
     }
 
     #[test]
-    fn table_with_all_components() {
-        let lua = Lua::new();
-        let color = color_from_script(&lua, "return { r = 1, g = 0.5, b = 0, a = 0.25 }").unwrap();
+    fn color_with_all_components() {
+        let lua = lua_with_value_types();
+        let color = color_from_script(&lua, "return ggez.Color.new(1, 0.5, 0, 0.25)").unwrap();
         assert_eq!((color.r, color.g, color.b, color.a), (1.0, 0.5, 0.0, 0.25));
     }
 
     #[test]
-    fn alpha_defaults_to_one_and_missing_channels_to_zero() {
-        let lua = Lua::new();
-        let color = color_from_script(&lua, "return { r = 1 }").unwrap();
+    fn alpha_defaults_to_one() {
+        let lua = lua_with_value_types();
+        let color =
+            color_from_script(&lua, "return ggez.Color.from({ r = 1, g = 0, b = 0 })").unwrap();
         assert_eq!((color.r, color.g, color.b, color.a), (1.0, 0.0, 0.0, 1.0));
     }
 
     #[test]
-    fn strings_and_numbers_are_rejected() {
-        let lua = Lua::new();
+    fn plain_tables_strings_and_numbers_are_rejected() {
+        let lua = lua_with_value_types();
+        assert!(color_from_script(&lua, "return { r = 1, g = 0, b = 0 }").is_err());
         assert!(color_from_script(&lua, "return '#ff0000'").is_err());
         assert!(color_from_script(&lua, "return 42").is_err());
     }
 
     #[test]
+    fn from_hex_and_named_colors() {
+        let lua = lua_with_value_types();
+        let color = color_from_script(&lua, "return ggez.Color.from_hex('#ff0000')").unwrap();
+        assert_eq!(color, Color::RED);
+        let color = color_from_script(&lua, "return ggez.Color.BLUE").unwrap();
+        assert_eq!(color, Color::BLUE);
+    }
+
+    #[test]
     fn round_trips_through_lua() {
-        let lua = Lua::new();
+        let lua = lua_with_value_types();
         let original = LColor(Color::new(0.25, 0.5, 0.75, 1.0));
         let table_value = original.into_lua(&lua).unwrap();
         let round_tripped = LColor::from_lua(table_value, &lua).unwrap().0;

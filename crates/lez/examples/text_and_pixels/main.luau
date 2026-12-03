@@ -13,7 +13,7 @@
 -- Run with: cargo run -p lez -- crates/lez/examples/text_and_pixels
 -- Tangerine_Regular.ttf is under the SIL Open Font License (see the .txt next to it).
 
-local VIRTUAL_SCREEN: Rect = { x = 0, y = 0, w = 320, h = 180 }
+local VIRTUAL_SCREEN = ggez.Rect.new(0, 0, 320, 180)
 local BLEND_MODES: { BlendModeName } = { "Alpha", "Add", "Multiply", "Lighten", "Darken" }
 local SPRITE_SPEED = 60 -- virtual pixels per second
 
@@ -24,7 +24,7 @@ local title_text: Text
 local use_nearest = true
 local blend_mode_index = 1
 local use_scissor = false
-local sprite_position: Vec2 = { x = 144, y = 74 }
+local sprite_position = ggez.Vec2.new(144, 74)
 
 function setup(ctx: Context)
     ctx.window:set_title("lez text_and_pixels")
@@ -33,7 +33,7 @@ function setup(ctx: Context)
     -- Loaded from bytes to show new_image_from_bytes; new_image("/player.png") does the same.
     sprite = ctx.graphics:new_image_from_bytes(ctx.fs:read("/player.png"))
     square = ctx.graphics:new_image_from_color(24, 24, ggez.Color.WHITE)
-    outline = ctx.graphics:new_rectangle("line", { x = 0, y = 0, w = 40, h = 40 }, ggez.Color.YELLOW)
+    outline = ctx.graphics:new_rectangle("line", ggez.Rect.new(0, 0, 40, 40), ggez.Color.YELLOW)
 
     -- Fragments: each part can have its own font, scale and color.
     title_text = ctx.graphics:new_text({
@@ -60,13 +60,13 @@ function update(ctx: Context)
 end
 
 local function draw_world(ctx: Context)
-    local world = ctx.graphics:new_canvas(ggez.color_from_hex("#1b1b2f"))
+    local world = ctx.graphics:new_canvas(ggez.Color.from_hex("#1b1b2f"))
     world:set_screen_coordinates(VIRTUAL_SCREEN)
     world:set_sampler(if use_nearest then "Nearest" else "Linear")
     if use_scissor then
         -- Scissor rects are in the canvas's real pixels, not virtual ones.
         local window_width, window_height = ctx.window:drawable_size()
-        world:set_scissor_rect({ x = window_width * 0.25, y = window_height * 0.25, w = window_width * 0.5, h = window_height * 0.5 })
+        world:set_scissor_rect(ggez.Rect.new(window_width * 0.25, window_height * 0.25, window_width * 0.5, window_height * 0.5))
     end
 
     -- Overlapping squares show the blend mode.
@@ -77,7 +77,7 @@ local function draw_world(ctx: Context)
     world:set_blend_mode("Alpha")
 
     -- dest_rect: position plus scale factors (w/h are scale, not pixels).
-    world:draw(sprite, { dest_rect = { x = sprite_position.x, y = sprite_position.y, w = 1, h = 1 } })
+    world:draw(sprite, { dest_rect = ggez.Rect.new(sprite_position.x, sprite_position.y, 1, 1) })
     world:draw(sprite, { x = 220, y = 60, scale = 2 })
 
     -- An outline around the sprite, sized from the mesh's bounding box.

@@ -5,8 +5,9 @@
 //! Every field is optional; missing ones keep ggez's defaults. `mode` is the same table
 //! `ctx.window:set_mode` takes. Unknown keys are errors, so typos don't pass silently.
 //!
-//! The file runs in its own small sandboxed Lua state with no `ctx`, `ggez` table or
-//! `require`: it's a settings file, not game code. It's read through ggez's `Filesystem`
+//! The file runs in its own small sandboxed Lua state with no `ctx` or `require`: it's a
+//! settings file, not game code. Its `ggez` table only has the value types (`ggez.Vec2` for
+//! `mode.logical_size`, and the others for consistency). It's read through ggez's `Filesystem`
 //! (`read_resource`), so it works from zips too and a file in the save folder can't replace it.
 
 use ggez::conf::{Backend, Conf, NumSamples, WindowSetup};
@@ -17,6 +18,7 @@ use mlua::{Error as LuaError, IntoLua, Lua, Result as LuaResult, Table, Value};
 use crate::api::graphics::check_sample_count;
 use crate::error::game_err;
 use crate::require::chunk_name_for;
+use crate::values::value_types::add_value_types;
 use crate::values::{merge_window_mode, reject_unknown_keys};
 
 /// Where the settings file lives in the project.
@@ -50,6 +52,9 @@ pub fn load_project_conf(filesystem: &Filesystem) -> GameResult<ProjectConf> {
     let lua = Lua::new();
     // mlua installs a `require` that reads the real disk; a settings file needs none.
     lua.globals().set("require", Value::Nil).map_err(game_err)?;
+    let ggez_table = lua.create_table().map_err(game_err)?;
+    add_value_types(&lua, &ggez_table).map_err(game_err)?;
+    lua.globals().set("ggez", ggez_table).map_err(game_err)?;
     lua.sandbox(true).map_err(game_err)?;
 
     let returned_value: Value = lua

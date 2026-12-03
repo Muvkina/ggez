@@ -57,10 +57,11 @@ pub fn check_text_scale(scale: f32) -> LuaResult<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::values::value_types::lua_with_value_types;
     use ggez::graphics::Color;
 
     fn fragment_from_script(script: &str) -> LuaResult<TextFragment> {
-        let lua = Lua::new();
+        let lua = lua_with_value_types();
         lua.load(script)
             .eval::<LTextFragment>()
             .map(|fragment| fragment.0)
@@ -70,7 +71,7 @@ mod tests {
     fn strings_and_tables_become_fragments() {
         assert_eq!(fragment_from_script("'hello'").unwrap().text, "hello");
         let fragment = fragment_from_script(
-            "{ text = 'hi', font = 'Pixel', scale = 32, color = { r = 1, g = 0, b = 0 } }",
+            "{ text = 'hi', font = 'Pixel', scale = 32, color = ggez.Color.new(1, 0, 0) }",
         )
         .unwrap();
         assert_eq!(fragment.text, "hi");

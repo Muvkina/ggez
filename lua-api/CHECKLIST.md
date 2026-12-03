@@ -155,26 +155,26 @@ param)` method
 
 ## 10. Value types (`values/`)
 
-- [*] P0 `Color { r, g, b, a? }` (0..1), argument and return value; hex through
-  `ggez.color_from_hex`
-- [*] P0 named colors `ggez.Color.WHITE`, `BLACK`, `RED`, `GREEN`, `BLUE`, `CYAN`, `MAGENTA`,
-  `YELLOW` (read-only tables)
-- [*] P0 `Vec2 { x, y }`, `Vec3 { x, y, z? }`, `Rect { x, y, w, h }`
+- [*] P0 Value types `ggez.Vec2`, `ggez.Vec3`, `ggez.Rect`, `ggez.Color`: tables with a read-only,
+  lez-owned metatable (`values/value_types.luau` for the methods, `values/value_types.rs` for
+  the Rust side). Bindings accept only values made with `new` or `from`; plain tables are an
+  error naming both. Returned values (`scissor_rect`, `bounding_box`, ...) get the metatable.
+  - `new(...)` checks every component; `from(table)` converts a plain table (from
+    `json_decode` or other code). JSON encoding writes only the fields.
+  - `__eq`, `__tostring`; no `__metatable` lock, because `table.clone` (the way to copy) errors
+    on locked tables.
+  - `lez.d.luau` declares them as extern types, so luau-lsp rejects plain literals.
+- [*] P1 `Vec2` / `Vec3`: `length`, `length_squared`, `normalized`, `dot`, `distance`, `lerp`,
+  `+ - * / unm` (`Vec3` also `cross`)
+- [*] P1 `Rect`: `left`, `right`, `top`, `bottom`, `center`, `contains`, `overlaps`,
+  `combine_with` (same edge rules as ggez)
+- [*] P1 `Color`: `from_rgba` (0..255), `to_rgba` (rounded, unlike ggez's truncation, so it
+  round-trips), `from_hex`, named colors `WHITE`, `BLACK`, `RED`, `GREEN`, `BLUE`, `CYAN`,
+  `MAGENTA`, `YELLOW` (read-only)
+- [ ] P2 `Rect`: `overlaps_circle`, `translate`, `move_to`, `scale`, `rotate`. Deferred: add when a
+  game needs them (in `value_types.luau`).
 - [*] P0 `DrawMode`: `"fill"`, `"line"`, or a stroke width number
 - [*] P1 `ggez.json_encode(value, pretty?)` / `ggez.json_decode(text)`
-- [ ] P1 **Strict value types with methods** (decided and confirmed 2026-12-02; not implemented yet).
-      Applies to every value type alike (Vec2, Vec3, Rect, Color):
-  - Constructed only through `ggez.Vec2.new(x, y)`, `ggez.Rect.new(x, y, w, h)`, ... which
-    attach a read-only, lez-owned metatable with the methods (`rect:contains(point)`,
-    `rect:overlaps(other)`, `color:to_rgba()`, ...), plus `__eq` and `__tostring`. No
-    `__metatable` lock: Luau's `table.clone` errors on locked tables, and it's the way to copy.
-  - `ggez.<Type>.from(table)` checks a plain table (from `json_decode`, other code) and returns
-    a new value. JSON encoding writes only the fields, so saving needs nothing extra.
-  - Bindings check the metatable at runtime and reject plain tables with an error naming
-    `new`/`from`; every binding that returns a value type attaches the metatable (in `IntoLua`).
-  - `lez.d.luau` declares the methods in each type, so luau-lsp rejects plain literals in
-    `--!strict` scripts. The CLAUDE.md "one table form" rule and the examples change with it.
-  - The named colors (`ggez.Color.RED`) become values with the metatable.
 - [ ] P2 `LinearColor`. Deferred: niche.
 
 ## 11. Image (`ctx.graphics`)

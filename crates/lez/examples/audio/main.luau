@@ -27,7 +27,7 @@ function setup(ctx: Context)
     pew_data = ctx.audio:new_sound_data("/pew.ogg")
     boom = ctx.audio:new_spatial_source("/boom.ogg")
     -- Ears one unit apart on the x axis; the boom's x position comes from the mouse.
-    boom:set_ears({ x = -1, y = 0 }, { x = 1, y = 0 })
+    boom:set_ears(ggez.Vec3.new(-1, 0, 0), ggez.Vec3.new(1, 0, 0))
 end
 
 function key_down_event(ctx: Context, key_name: KeyName?, repeated: boolean)
@@ -53,7 +53,7 @@ function key_down_event(ctx: Context, key_name: KeyName?, repeated: boolean)
         local mouse_x = ctx.mouse:position()
         local window_width = ctx.window:drawable_size()
         -- Map the mouse from the left edge (-2) to the right edge (+2) of the window.
-        boom:set_position({ x = (mouse_x / window_width) * 4 - 2, y = 1 })
+        boom:set_position(ggez.Vec3.new((mouse_x / window_width) * 4 - 2, 1, 0))
         boom:play()
     elseif key_name == "Escape" then
         ctx:request_quit()
@@ -72,7 +72,7 @@ function update(ctx: Context)
 end
 
 function draw(ctx: Context)
-    local canvas = ctx.graphics:new_canvas(ggez.color_from_hex("#202030"))
+    local canvas = ctx.graphics:new_canvas(ggez.Color.from_hex("#202030"))
     local help_text = ctx.graphics:new_text(
         "M music   P pause   Up/Down volume   Left/Right pitch\n"
             .. "Space pew   B boom at the mouse position   Escape quit\n\n"

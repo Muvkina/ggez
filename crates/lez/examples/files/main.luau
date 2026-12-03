@@ -53,7 +53,12 @@ end
 function setup(ctx: Context)
     ctx.window:set_title("lez files")
     if ctx.fs:exists(SAVE_PATH) then
-        save_data = ggez.json_decode(ctx.fs:read(SAVE_PATH))
+        local loaded = ggez.json_decode(ctx.fs:read(SAVE_PATH))
+        -- JSON gives back plain tables; `from` turns them into values with methods again.
+        save_data = {
+            launches = loaded.launches,
+            last_click = if loaded.last_click then ggez.Vec2.from(loaded.last_click) else nil,
+        }
     end
     save_data.launches += 1
     write_save(ctx)
@@ -64,7 +69,7 @@ end
 function update(ctx: Context)
     if ctx.mouse:is_just_pressed("Left") then
         local mouse_x, mouse_y = ctx.mouse:position()
-        save_data.last_click = { x = mouse_x, y = mouse_y }
+        save_data.last_click = ggez.Vec2.new(mouse_x, mouse_y)
     end
     if ctx.keyboard:is_just_pressed("KeyL") then
         ctx.fs:append(LOG_PATH, string.format("launch %d, %.1f s in\n", save_data.launches, os.clock()))
@@ -95,7 +100,7 @@ function quit_event(ctx: Context)
 end
 
 function draw(ctx: Context)
-    local canvas = ctx.graphics:new_canvas(ggez.color_from_hex("#1d2b3a"))
+    local canvas = ctx.graphics:new_canvas(ggez.Color.from_hex("#1d2b3a"))
 
     local last_click = save_data.last_click
     local click_description = if last_click

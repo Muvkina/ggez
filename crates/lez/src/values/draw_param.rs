@@ -94,6 +94,7 @@ impl FromLua for LDrawMode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::values::value_types::lua_with_value_types;
     use ggez::graphics::{Color, Rect, Transform};
 
     fn draw_param_from_script(lua: &Lua, script: &str) -> LuaResult<DrawParam> {
@@ -115,7 +116,7 @@ mod tests {
 
     #[test]
     fn nil_is_the_default_param() {
-        let lua = Lua::new();
+        let lua = lua_with_value_types();
         let param = draw_param_from_script(&lua, "return nil").unwrap();
         assert_eq!(
             dest_scale_rotation(&param),
@@ -125,34 +126,35 @@ mod tests {
 
     #[test]
     fn x_and_y_set_the_destination() {
-        let lua = Lua::new();
+        let lua = lua_with_value_types();
         let param = draw_param_from_script(&lua, "return { x = 10, y = 20 }").unwrap();
         assert_eq!(dest_scale_rotation(&param).0, Vec2::new(10.0, 20.0));
     }
 
     #[test]
     fn dest_table_sets_the_destination() {
-        let lua = Lua::new();
-        let param = draw_param_from_script(&lua, "return { dest = { x = 5, y = 6 } }").unwrap();
+        let lua = lua_with_value_types();
+        let param = draw_param_from_script(&lua, "return { dest = ggez.Vec2.new(5, 6) }").unwrap();
         assert_eq!(dest_scale_rotation(&param).0, Vec2::new(5.0, 6.0));
     }
 
     #[test]
     fn scale_accepts_a_number_or_a_vec2() {
-        let lua = Lua::new();
+        let lua = lua_with_value_types();
         let uniform = draw_param_from_script(&lua, "return { scale = 2 }").unwrap();
         assert_eq!(dest_scale_rotation(&uniform).1, Vec2::new(2.0, 2.0));
-        let per_axis = draw_param_from_script(&lua, "return { scale = { x = 2, y = 3 } }").unwrap();
+        let per_axis =
+            draw_param_from_script(&lua, "return { scale = ggez.Vec2.new(2, 3) }").unwrap();
         assert_eq!(dest_scale_rotation(&per_axis).1, Vec2::new(2.0, 3.0));
     }
 
     #[test]
     fn rotation_color_src_and_z() {
-        let lua = Lua::new();
+        let lua = lua_with_value_types();
         let param = draw_param_from_script(
             &lua,
-            "return { rotation = 1.5, color = { r = 1, g = 0, b = 0 }, \
-             src = { x = 0, y = 0, w = 0.5, h = 0.5 }, z = 3 }",
+            "return { rotation = 1.5, color = ggez.Color.new(1, 0, 0), \
+             src = ggez.Rect.new(0, 0, 0.5, 0.5), z = 3 }",
         )
         .unwrap();
         assert_eq!(dest_scale_rotation(&param).2, 1.5);
@@ -163,17 +165,15 @@ mod tests {
 
     #[test]
     fn dest_rect_sets_position_and_scale() {
-        let lua = Lua::new();
-        let param = draw_param_from_script(
-            &lua,
-            "return { dest_rect = { x = 1, y = 2, w = 3, h = 4 } }",
-        )
-        .unwrap();
+        let lua = lua_with_value_types();
+        let param =
+            draw_param_from_script(&lua, "return { dest_rect = ggez.Rect.new(1, 2, 3, 4) }")
+                .unwrap();
         let (dest, scale, _) = dest_scale_rotation(&param);
         assert_eq!((dest, scale), (Vec2::new(1.0, 2.0), Vec2::new(3.0, 4.0)));
         let error = draw_param_from_script(
             &lua,
-            "return { dest_rect = { x = 1, y = 2, w = 3, h = 4 }, scale = 2 }",
+            "return { dest_rect = ggez.Rect.new(1, 2, 3, 4), scale = 2 }",
         )
         .unwrap_err();
         assert!(error.to_string().contains("'scale'"), "{error}");
@@ -181,13 +181,13 @@ mod tests {
 
     #[test]
     fn non_table_params_are_errors() {
-        let lua = Lua::new();
+        let lua = lua_with_value_types();
         assert!(draw_param_from_script(&lua, "return 'big'").is_err());
     }
 
     #[test]
     fn draw_modes() {
-        let lua = Lua::new();
+        let lua = lua_with_value_types();
         let fill = lua.load("return 'fill'").eval::<LDrawMode>().unwrap().0;
         assert!(matches!(fill, DrawMode::Fill(_)));
         let line = lua.load("return 'line'").eval::<LDrawMode>().unwrap().0;

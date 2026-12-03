@@ -9,17 +9,17 @@
 
 local CIRCLE_SPEED = 200 -- pixels per second
 
-local circle_position: Vec2 = { x = 200, y = 200 }
+local circle_position = ggez.Vec2.new(200, 200)
 local circle_mesh: Mesh
 local rectangle_mesh: Mesh
 local highlighted_rectangle_mesh: Mesh
 
 function setup(ctx: Context)
     ctx.window:set_title("lez input_shapes")
-    circle_mesh = ctx.graphics:new_circle("fill", 0, 0, 30, { r = 0.3, g = 0.8, b = 1 })
-    local rectangle_bounds: Rect = { x = 0, y = 0, w = 120, h = 80 }
+    circle_mesh = ctx.graphics:new_circle("fill", 0, 0, 30, ggez.Color.new(0.3, 0.8, 1))
+    local rectangle_bounds = ggez.Rect.new(0, 0, 120, 80)
     rectangle_mesh = ctx.graphics:new_rectangle("line", rectangle_bounds, ggez.Color.WHITE)
-    highlighted_rectangle_mesh = ctx.graphics:new_rectangle(4, rectangle_bounds, { r = 1, g = 0.2, b = 0.2 })
+    highlighted_rectangle_mesh = ctx.graphics:new_rectangle(4, rectangle_bounds, ggez.Color.new(1, 0.2, 0.2))
 end
 
 function update(ctx: Context)
@@ -41,7 +41,7 @@ function draw(ctx: Context)
     local mouse_x, mouse_y = ctx.mouse:position()
     local window_width, window_height = ctx.window:drawable_size()
 
-    local canvas = ctx.graphics:new_canvas(ggez.color_from_hex("#202030"))
+    local canvas = ctx.graphics:new_canvas(ggez.Color.from_hex("#202030"))
     canvas:draw(circle_mesh, { dest = circle_position })
 
     local active_rectangle = if ctx.mouse:is_down("Left") then highlighted_rectangle_mesh else rectangle_mesh

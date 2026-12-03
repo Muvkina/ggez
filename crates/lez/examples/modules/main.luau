@@ -2,8 +2,8 @@
 --
 --   main.luau                    this file
 --   player.luau                  require("./player")      (relative to this file)
---   lib/vector/init.luau         require("@lib/vector")   (alias from .luaurc, folder module)
---   lib/vector/math_helpers.luau require("@self/math_helpers") inside lib/vector/init.luau
+--   lib/movement/init.luau       require("@lib/movement") (alias from .luaurc, folder module)
+--   lib/movement/key_axis.luau   require("@self/key_axis") inside lib/movement/init.luau
 --   conf.luau                    window title, size and save id, read before the window opens
 --
 --   Arrow keys / WASD   move
@@ -16,7 +16,7 @@ local player = require("./player")
 local player_state: player.Player
 
 function setup(ctx: Context)
-    player_state = player.new(ctx, { x = 200, y = 200 })
+    player_state = player.new(ctx, ggez.Vec2.new(200, 200))
 end
 
 function update(ctx: Context)
@@ -27,7 +27,7 @@ function update(ctx: Context)
 end
 
 function draw(ctx: Context)
-    local canvas = ctx.graphics:new_canvas(ggez.color_from_hex("#22313f"))
+    local canvas = ctx.graphics:new_canvas(ggez.Color.from_hex("#22313f"))
     player.draw(player_state, canvas)
 
     local help_text = ctx.graphics:new_text("Arrow keys / WASD to move. The code is split across four files.")

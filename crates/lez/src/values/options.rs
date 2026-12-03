@@ -152,6 +152,20 @@ mod tests {
     }
 
     #[test]
+    fn set_mode_takes_logical_size_as_a_vec2() {
+        let lua = crate::values::value_types::lua_with_value_types();
+        let table: Table = lua
+            .load("{ logical_size = ggez.Vec2.new(320, 180) }")
+            .eval()
+            .unwrap();
+        let merged_mode = merge_window_mode(&table, WindowMode::default()).unwrap();
+        assert_eq!(
+            merged_mode.logical_size,
+            Some(LogicalSize::new(320.0, 180.0))
+        );
+    }
+
+    #[test]
     fn set_mode_rejects_unknown_keys() {
         let lua = Lua::new();
         let table: Table = lua.load("{ widht = 800 }").eval().unwrap();

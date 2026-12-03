@@ -55,21 +55,88 @@
 -- An error in a hook prints the Lua message and stack traceback, then ends the game.
 
 --------------------------------------------------------------------------------
--- Value types (passed as plain Lua tables / strings / numbers)
+-- Value types
 --------------------------------------------------------------------------------
 
--- Each value type has exactly one form, so the same type works for storing values in
--- your own tables and for passing them to the API.
+-- Vec2, Vec3, Rect and Color are tables with methods, made with their constructors:
+-- `ggez.Vec2.new(x, y)`, `ggez.Rect.new(x, y, w, h)`, `ggez.Color.new(r, g, b, a?)`.
+-- The API only accepts values made that way, so a plain `{ x = 1, y = 2 }` is an error
+-- (also here, at type-check time). Convert plain tables, e.g. from `ggez.json_decode`, with
+-- `ggez.Vec2.from(table)`. Fields can be read and changed directly (`position.x += 1`);
+-- `table.clone(value)` copies a value and keeps its methods. Methods are also reachable as
+-- `ggez.Vec2.length(vector)`. Declared as extern types so luau-lsp rejects plain tables;
+-- at runtime they are tables (implemented in crates/lez/src/values/value_types.luau).
 
--- Components are 0..1; alpha defaults to 1. For hex strings use ggez.color_from_hex.
-export type Color = { r: number, g: number, b: number, a: number? }
+declare extern type Vec2 with
+    x: number
+    y: number
+    function length(self): number
+    function length_squared(self): number
+    -- A zero vector stays zero.
+    function normalized(self): Vec2
+    function dot(self, other: Vec2): number
+    function distance(self, other: Vec2): number
+    -- amount 0 gives self, 1 gives other.
+    function lerp(self, other: Vec2, amount: number): Vec2
+    function __add(self, other: Vec2): Vec2
+    function __sub(self, other: Vec2): Vec2
+    -- `vector * number`, `number * vector`, or component-wise `vector * vector`.
+    function __mul(self, other: number | Vec2): Vec2
+    function __div(self, other: number | Vec2): Vec2
+    function __unm(self): Vec2
+    -- Compares the fields.
+    function __eq(self, other: Vec2): boolean
+end
 
-export type Vec2 = { x: number, y: number }
+-- Used by spatial audio.
+declare extern type Vec3 with
+    x: number
+    y: number
+    z: number
+    function length(self): number
+    function length_squared(self): number
+    function normalized(self): Vec3
+    function dot(self, other: Vec3): number
+    function cross(self, other: Vec3): Vec3
+    function distance(self, other: Vec3): number
+    function lerp(self, other: Vec3, amount: number): Vec3
+    function __add(self, other: Vec3): Vec3
+    function __sub(self, other: Vec3): Vec3
+    function __mul(self, other: number | Vec3): Vec3
+    function __div(self, other: number | Vec3): Vec3
+    function __unm(self): Vec3
+    function __eq(self, other: Vec3): boolean
+end
 
--- Missing components default to 0. Used by spatial audio.
-export type Vec3 = { x: number, y: number, z: number? }
+declare extern type Rect with
+    x: number
+    y: number
+    w: number
+    h: number
+    function left(self): number
+    function right(self): number
+    function top(self): number
+    function bottom(self): number
+    function center(self): Vec2
+    -- Edges count as inside.
+    function contains(self, point: Vec2): boolean
+    -- Touching edges count as overlapping.
+    function overlaps(self, other: Rect): boolean
+    -- The smallest Rect containing both.
+    function combine_with(self, other: Rect): Rect
+    function __eq(self, other: Rect): boolean
+end
 
-export type Rect = { x: number, y: number, w: number, h: number }
+-- Components are 0..1.
+declare extern type Color with
+    r: number
+    g: number
+    b: number
+    a: number
+    -- r, g, b, a as whole numbers 0..255 (rounded).
+    function to_rgba(self): (number, number, number, number)
+    function __eq(self, other: Color): boolean
+end
 
 -- "fill", "line" (1px stroke), or a number for a stroke of that width.
 export type DrawMode = "fill" | "line" | number
@@ -464,9 +531,52 @@ export type KeyName =
 --------------------------------------------------------------------------------
 
 declare ggez: {
-    -- ggez's named colors. They're read-only: copy one to change it,
-    -- e.g. `{ r = ggez.Color.RED.r, g = 0.5, b = 0, a = 1 }`.
+    -- `new` errors if a component isn't a number; `from` reads the fields of any table.
+    Vec2: {
+        new: (x: number, y: number) -> Vec2,
+        from: (table: { x: number, y: number }) -> Vec2,
+        length: (vector: Vec2) -> number,
+        length_squared: (vector: Vec2) -> number,
+        normalized: (vector: Vec2) -> Vec2,
+        dot: (vector: Vec2, other: Vec2) -> number,
+        distance: (vector: Vec2, other: Vec2) -> number,
+        lerp: (vector: Vec2, other: Vec2, amount: number) -> Vec2,
+    },
+    Vec3: {
+        new: (x: number, y: number, z: number) -> Vec3,
+        from: (table: { x: number, y: number, z: number }) -> Vec3,
+        length: (vector: Vec3) -> number,
+        length_squared: (vector: Vec3) -> number,
+        normalized: (vector: Vec3) -> Vec3,
+        dot: (vector: Vec3, other: Vec3) -> number,
+        cross: (vector: Vec3, other: Vec3) -> Vec3,
+        distance: (vector: Vec3, other: Vec3) -> number,
+        lerp: (vector: Vec3, other: Vec3, amount: number) -> Vec3,
+    },
+    Rect: {
+        new: (x: number, y: number, w: number, h: number) -> Rect,
+        from: (table: { x: number, y: number, w: number, h: number }) -> Rect,
+        left: (rect: Rect) -> number,
+        right: (rect: Rect) -> number,
+        top: (rect: Rect) -> number,
+        bottom: (rect: Rect) -> number,
+        center: (rect: Rect) -> Vec2,
+        contains: (rect: Rect, point: Vec2) -> boolean,
+        overlaps: (rect: Rect, other: Rect) -> boolean,
+        combine_with: (rect: Rect, other: Rect) -> Rect,
+    },
     Color: {
+        -- Components 0..1; alpha defaults to 1.
+        new: (r: number, g: number, b: number, a: number?) -> Color,
+        -- `a` defaults to 1.
+        from: (table: { r: number, g: number, b: number, a: number? }) -> Color,
+        -- Components 0..255; alpha defaults to 255.
+        from_rgba: (r: number, g: number, b: number, a: number?) -> Color,
+        -- "#rrggbb" or "#rrggbbaa" (the leading '#' is optional). Errors on any other format.
+        from_hex: (hex: string) -> Color,
+        to_rgba: (color: Color) -> (number, number, number, number),
+        -- ggez's named colors. They're read-only: copy one to change it
+        -- (`local tint = table.clone(ggez.Color.RED)`).
         WHITE: Color,
         BLACK: Color,
         RED: Color,
@@ -476,14 +586,12 @@ declare ggez: {
         MAGENTA: Color,
         YELLOW: Color,
     },
-    -- "#rrggbb" or "#rrggbbaa" (the leading '#' is optional) -> Color with 0..1 components.
-    -- Errors on any other format.
-    color_from_hex: (hex: string) -> Color,
     -- Table, string, number, boolean or nil -> JSON text (keys sorted). Lists (keys 1..n)
     -- become arrays, with holes as null. Other tables need string keys: JSON has no number
     -- keys, and decoding always gives string keys back. Errors on functions, userdata,
     -- self-containing tables, number keys (also lists mixed with named keys), and NaN or
-    -- infinite numbers. `pretty` adds indentation and newlines.
+    -- infinite numbers. `pretty` adds indentation and newlines. Value types (Vec2, Rect, ...)
+    -- are written as their fields; read them back with `ggez.Rect.from(...)` and so on.
     json_encode: (value: any, pretty: boolean?) -> string,
     -- JSON text -> Lua value. JSON null becomes nil. Errors on invalid JSON.
     json_decode: (json_text: string) -> any,
@@ -772,7 +880,7 @@ declare extern type Canvas with
     function set_scissor_rect(self, rect: Rect): ()
     function scissor_rect(self): Rect
     function set_default_scissor_rect(self): ()
-    -- The part of the game world that fills the canvas, e.g. { x = 0, y = 0, w = 320, h = 180 }
+    -- The part of the game world that fills the canvas, e.g. ggez.Rect.new(0, 0, 320, 180)
     -- for a fixed virtual resolution scaled to the window.
     function set_screen_coordinates(self, rect: Rect): ()
     -- nil unless set_screen_coordinates was used.

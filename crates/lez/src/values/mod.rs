@@ -1,7 +1,8 @@
 //! By-value conversions between Lua values and ggez value types.
 //!
 //! Nothing here needs a ggez `Context` or a window, so these conversions can be unit-tested
-//! with a bare `Lua::new()`. Each value type has exactly one Lua form (see `lua-api/lez.d.luau`).
+//! with `value_types::lua_with_value_types()`. The value types (Vec2, Vec3, Rect, Color) are
+//! tables with a lez-owned metatable (`value_types.rs`); each has exactly that one Lua form.
 
 mod color;
 mod draw_param;
@@ -10,6 +11,7 @@ mod math;
 mod names;
 mod options;
 mod text_fragment;
+pub(crate) mod value_types;
 
 pub use color::{LColor, parse_hex_color};
 pub use draw_param::{LDrawMode, LDrawParam};
