@@ -108,10 +108,7 @@ impl<'a> InternalCanvas<'a> {
             DrawUniforms::std140_size_static() as u64,
         );
 
-        self.core.pass.set_vertex_buffer(0, mesh.verts.slice(..));
-        self.core
-            .pass
-            .set_index_buffer(mesh.inds.slice(..), wgpu::IndexFormat::Uint32);
+        self.core.set_mesh_buffers(&mesh.verts, &mesh.inds);
         self.core
             .pass
             .draw_indexed(0..mesh.index_count as _, 0, 0..1);
@@ -160,10 +157,7 @@ impl<'a> InternalCanvas<'a> {
             .bind_uniforms(uniforms.as_std140().as_bytes(), binding_size);
         self.core.pass.set_bind_group(2, &instances.bind_group, &[]);
 
-        self.core.pass.set_vertex_buffer(0, mesh.verts.slice(..));
-        self.core
-            .pass
-            .set_index_buffer(mesh.inds.slice(..), wgpu::IndexFormat::Uint32);
+        self.core.set_mesh_buffers(&mesh.verts, &mesh.inds);
         self.core
             .pass
             .draw_indexed(0..mesh.index_count as _, 0, 0..instances.len as _);
@@ -208,6 +202,8 @@ impl<'a> InternalCanvas<'a> {
                 &self.core.wgpu.queue,
                 &mut self.core.pass,
             );
+            // The text renderer binds its own buffers.
+            self.core.forget_mesh_buffers();
             if premultiply {
                 self.set_blend_mode(BlendMode::ALPHA);
             }
@@ -302,19 +298,11 @@ impl Drop for InternalCanvas<'_> {
 
 /// Writes the text projection into fresh uniform memory.
 fn write_text_uniforms(core: &mut RenderPassCore<'_, ShaderType>) -> ArenaAllocation {
-    let allocation = core
-        .uniform_arena
-        .allocate(&core.wgpu.device, TextUniforms::std140_size_static() as _);
-    core.wgpu.queue.write_buffer(
-        &allocation.buffer,
-        allocation.offset,
-        (TextUniforms {
-            transform: core.transform,
-        })
-        .as_std140()
-        .as_bytes(),
-    );
-    allocation
+    let uniforms = TextUniforms {
+        transform: core.transform,
+    }
+    .as_std140();
+    core.allocate_uniforms(uniforms.as_bytes(), TextUniforms::std140_size_static() as _)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

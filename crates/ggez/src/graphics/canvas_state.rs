@@ -65,6 +65,21 @@ impl SharedDrawState {
     }
 }
 
+/// Sorts recorded draws by `sort_by` on their params (a stable sort, so equal draws keep their
+/// order), unless they're already in order: usually every draw has the same `z`, and checking
+/// first skips the sort's allocation.
+pub(crate) fn sort_draws<Command, Param>(
+    draws: &mut [Command],
+    param_of: fn(&Command) -> &Param,
+    sort_by: fn(&Param, &Param) -> std::cmp::Ordering,
+) {
+    let in_order =
+        draws.is_sorted_by(|first, second| sort_by(param_of(first), param_of(second)).is_le());
+    if !in_order {
+        draws.sort_by(|first, second| sort_by(param_of(first), param_of(second)));
+    }
+}
+
 /// The render target and shared state of a `Canvas` or `Canvas3d`.
 #[derive(Debug)]
 pub(crate) struct CanvasCommon {

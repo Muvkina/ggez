@@ -1,4 +1,5 @@
 use super::{
+    canvas_core::UniformStaging,
     gpu::{
         bind_group::{BindGroupCache, BindGroupEntryKey},
         growing::GrowingBufferArena,
@@ -78,6 +79,8 @@ pub struct GraphicsContext {
     pub(crate) text: TextRenderer,
     pub(crate) fonts: HashMap<String, FontId>,
     pub(crate) uniform_arena: GrowingBufferArena,
+    /// Scratch memory for canvases' uniform uploads, reused every frame.
+    pub(crate) uniform_staging: UniformStaging,
 
     pub(crate) draw_shader: wgpu::ShaderModule,
 
@@ -565,6 +568,7 @@ impl GraphicsContext {
             text,
             fonts: HashMap::new(),
             uniform_arena,
+            uniform_staging: UniformStaging::default(),
             draw_shader,
 
             #[cfg(feature = "3d")]

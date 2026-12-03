@@ -110,3 +110,7 @@ required-features = ["3d"]
 [[example]]
 name = "3dtexture"
 required-features = ["3d"]
+
+[[example]]
+name = "draw_benchmark"
+required-features = ["3d"]

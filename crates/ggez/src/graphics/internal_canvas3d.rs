@@ -66,11 +66,7 @@ impl<'a> InternalCanvas3d<'a> {
         );
 
         self.core
-            .pass
-            .set_vertex_buffer(0, mesh.vert_buffer.slice(..));
-        self.core
-            .pass
-            .set_index_buffer(mesh.ind_buffer.slice(..), wgpu::IndexFormat::Uint32);
+            .set_mesh_buffers(&mesh.vert_buffer, &mesh.ind_buffer);
         self.core.pass.draw_indexed(0..mesh.ind_len as _, 0, 0..1);
     }
 
@@ -104,11 +100,7 @@ impl<'a> InternalCanvas3d<'a> {
         self.core.pass.set_bind_group(2, &instances.bind_group, &[]);
 
         self.core
-            .pass
-            .set_vertex_buffer(0, mesh.vert_buffer.slice(..));
-        self.core
-            .pass
-            .set_index_buffer(mesh.ind_buffer.slice(..), wgpu::IndexFormat::Uint32);
+            .set_mesh_buffers(&mesh.vert_buffer, &mesh.ind_buffer);
         self.core
             .pass
             .draw_indexed(0..mesh.ind_len as _, 0, 0..instances.len as _);

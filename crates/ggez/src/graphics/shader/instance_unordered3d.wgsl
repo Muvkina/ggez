@@ -19,10 +19,10 @@ struct Uniforms {
     alpha_cutoff: f32,
 }
 
+// One instance (`InstanceUniforms3d` in instance3d.rs); the camera is in `Uniforms`.
 struct DrawParam {
     color: vec4<f32>,
     model_transform: mat4x4<f32>,
-    camera_transform: mat4x4<f32>,
 }
 
 struct InstanceArray {

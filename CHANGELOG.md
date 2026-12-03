@@ -120,6 +120,16 @@
   validation. The uniform buffers also fit the 16 updates per frame they were meant for.
 - `Canvas3d` reuses one depth image while the target's size and sample count stay the same,
   instead of creating one for every canvas (every frame).
+- Faster drawing (measured with `examples/draw_benchmark.rs`, 10,000 draws per canvas, 2D and
+  3D alike: about 40 ms of CPU per canvas before, under 4 ms after):
+  - each draw's uniforms are collected and uploaded once per canvas instead of with one
+    `queue.write_buffer` per draw (which created a staging buffer every time);
+  - the uniform bind group is reused between draws, and a mesh's vertex and index buffers are
+    only bound when the mesh changes;
+  - draws that are already in `z` order skip the sort.
+- `InstanceArray3d` instances are 80 bytes instead of 144 (the unused per-instance camera matrix
+  is gone), so changing 100,000 instances costs about 30% less. Custom 3D instance shaders must
+  drop `camera_transform` from their per-instance struct.
 - Instance arrays reuse their GPU buffers when they're big enough, instead of creating new ones
   on every change (a second change within one frame still gets new buffers, so earlier draws in
   that frame keep their data).

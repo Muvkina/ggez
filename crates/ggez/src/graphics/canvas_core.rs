@@ -64,7 +64,9 @@ pub(crate) struct PipelineDescription {
 pub(crate) struct RenderPassCore<'a, PipelineKey> {
     pub wgpu: &'a WgpuContext,
     pub bind_group_cache: &'a mut BindGroupCache,
-    pub uniform_arena: &'a mut GrowingBufferArena,
+    /// Private: every allocation must go through `allocate_uniforms`, so its bytes join the
+    /// pending uploads (a direct write would be overwritten by a run spanning it).
+    uniform_arena: &'a mut GrowingBufferArena,
     pub pass: wgpu::RenderPass<'a>,
     pipeline_cache: &'a mut PipelineCache,
     sampler_cache: &'a mut SamplerCache,
@@ -81,6 +83,67 @@ pub(crate) struct RenderPassCore<'a, PipelineKey> {
     current_image: Option<wgpu::TextureView>,
     current_sampler: Sampler,
     next_sampler: Sampler,
+
+    /// Draw uniforms waiting to be uploaded when the pass ends (see `UniformStaging`).
+    uniform_staging: &'a mut UniformStaging,
+    /// The uniform bind group last bound, reused while draws stay in the same arena buffer with
+    /// the same binding size (only the dynamic offset changes between them).
+    uniform_bind_group: Option<(wgpu::Buffer, u64, wgpu::BindGroup)>,
+    /// The vertex and index buffers bound, so consecutive draws of one mesh (every sprite uses
+    /// the same quad) don't rebind them. Bindings last through pipeline changes in a pass.
+    mesh_buffers: Option<(wgpu::Buffer, wgpu::Buffer)>,
+}
+
+/// Uniform bytes for `buffer` starting at `offset`, written when the pass ends.
+#[derive(Debug)]
+struct PendingUniforms {
+    buffer: wgpu::Buffer,
+    offset: u64,
+    bytes: Vec<u8>,
+}
+
+/// A pass's draw uniforms, as runs of bytes per arena buffer region, uploaded with one
+/// `queue.write_buffer` per run when the pass ends instead of one per draw (each call creates a
+/// staging buffer, which made it most of a draw's cost). Kept in `GraphicsContext` so the
+/// memory is reused from frame to frame.
+#[derive(Debug, Default)]
+pub(crate) struct UniformStaging {
+    runs: Vec<PendingUniforms>,
+    /// Byte buffers of uploaded runs, emptied, for the next runs.
+    spare_bytes: Vec<Vec<u8>>,
+}
+
+impl UniformStaging {
+    /// Adds `bytes` for `allocation`, extending the last run when the allocation follows it in
+    /// the same buffer (the arena hands out increasing offsets).
+    fn push(&mut self, allocation: &ArenaAllocation, bytes: &[u8]) {
+        if let Some(run) = self.runs.last_mut() {
+            let run_end = run.offset + run.bytes.len() as u64;
+            if run.buffer == allocation.buffer && allocation.offset >= run_end {
+                // The gap is the alignment padding between allocations.
+                run.bytes
+                    .resize((allocation.offset - run.offset) as usize, 0);
+                run.bytes.extend_from_slice(bytes);
+                return;
+            }
+        }
+        let mut run_bytes = self.spare_bytes.pop().unwrap_or_default();
+        run_bytes.extend_from_slice(bytes);
+        self.runs.push(PendingUniforms {
+            buffer: allocation.buffer.clone(),
+            offset: allocation.offset,
+            bytes: run_bytes,
+        });
+    }
+
+    /// Writes every run and keeps their memory for the next pass.
+    fn upload(&mut self, queue: &wgpu::Queue) {
+        for mut run in self.runs.drain(..) {
+            queue.write_buffer(&run.buffer, run.offset, &run.bytes);
+            run.bytes.clear();
+            self.spare_bytes.push(run.bytes);
+        }
+    }
 }
 
 impl<'a, PipelineKey: Copy + Eq + Hash> RenderPassCore<'a, PipelineKey> {
@@ -158,6 +221,9 @@ impl<'a, PipelineKey: Copy + Eq + Hash> RenderPassCore<'a, PipelineKey> {
             current_image: None,
             current_sampler: Sampler::default(),
             next_sampler: Sampler::default(),
+            uniform_staging: &mut gfx.uniform_staging,
+            uniform_bind_group: None,
+            mesh_buffers: None,
         };
         let text_resources = TextResources {
             text_renderer: &mut gfx.text,
@@ -231,16 +297,22 @@ impl<'a, PipelineKey: Copy + Eq + Hash> RenderPassCore<'a, PipelineKey> {
         changed
     }
 
-    /// Writes `bytes` into fresh uniform memory and binds it at group 0 (vertex stage, dynamic
-    /// offset), as a binding of `binding_size` bytes.
+    /// Puts `bytes` in fresh uniform memory and binds it at group 0 (vertex stage, dynamic
+    /// offset), as a binding of `binding_size` bytes. The bytes are uploaded when the pass ends
+    /// (see `UniformStaging`); queue writes always land before the frame's commands run.
     pub fn bind_uniforms(&mut self, bytes: &[u8], binding_size: u64) {
+        let allocation = self.allocate_uniforms(bytes, binding_size);
+        self.bind_uniform_allocation(&allocation, allocation.offset, binding_size);
+    }
+
+    /// Puts `bytes` in fresh uniform memory of at least `size` bytes, uploaded when the pass
+    /// ends, and returns where.
+    pub fn allocate_uniforms(&mut self, bytes: &[u8], size: u64) -> ArenaAllocation {
         let allocation = self
             .uniform_arena
-            .allocate(&self.wgpu.device, binding_size.max(bytes.len() as u64));
-        self.wgpu
-            .queue
-            .write_buffer(&allocation.buffer, allocation.offset, bytes);
-        self.bind_uniform_allocation(&allocation, allocation.offset, binding_size);
+            .allocate(&self.wgpu.device, size.max(bytes.len() as u64));
+        self.uniform_staging.push(&allocation, bytes);
+        allocation
     }
 
     /// Binds `binding_size` bytes of `allocation`, starting at `offset`, at group 0.
@@ -250,19 +322,54 @@ impl<'a, PipelineKey: Copy + Eq + Hash> RenderPassCore<'a, PipelineKey> {
         offset: u64,
         binding_size: u64,
     ) {
-        let (uniform_bind_group, _) = BindGroupBuilder::new()
-            .buffer(
-                &allocation.buffer,
-                0,
-                wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                wgpu::BufferBindingType::Uniform,
-                true,
-                Some(binding_size),
-            )
-            .create(&self.wgpu.device, self.bind_group_cache);
+        let reusable = self
+            .uniform_bind_group
+            .as_ref()
+            .filter(|(buffer, size, _)| *buffer == allocation.buffer && *size == binding_size);
+        let uniform_bind_group = match reusable {
+            Some((_, _, bind_group)) => bind_group.clone(),
+            None => {
+                let (bind_group, _) = BindGroupBuilder::new()
+                    .buffer(
+                        &allocation.buffer,
+                        0,
+                        wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                        wgpu::BufferBindingType::Uniform,
+                        true,
+                        Some(binding_size),
+                    )
+                    .create(&self.wgpu.device, self.bind_group_cache);
+                self.uniform_bind_group =
+                    Some((allocation.buffer.clone(), binding_size, bind_group.clone()));
+                bind_group
+            }
+        };
         // The dynamic offset selects this draw's part of the arena buffer.
         self.pass
             .set_bind_group(0, &uniform_bind_group, &[offset as u32]);
+    }
+
+    /// Binds a mesh's vertex buffer (slot 0) and 32-bit index buffer, unless they're already
+    /// bound.
+    pub fn set_mesh_buffers(&mut self, vertices: &wgpu::Buffer, indices: &wgpu::Buffer) {
+        let already_bound =
+            self.mesh_buffers
+                .as_ref()
+                .is_some_and(|(bound_vertices, bound_indices)| {
+                    bound_vertices == vertices && bound_indices == indices
+                });
+        if !already_bound {
+            self.pass.set_vertex_buffer(0, vertices.slice(..));
+            self.pass
+                .set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+            self.mesh_buffers = Some((vertices.clone(), indices.clone()));
+        }
+    }
+
+    /// Call after something else bound buffers on the pass (the text renderer), so the next
+    /// `set_mesh_buffers` binds again.
+    pub fn forget_mesh_buffers(&mut self) {
+        self.mesh_buffers = None;
     }
 
     /// Whether the pipeline for `key` has to be (re)built before drawing.
@@ -387,4 +494,12 @@ pub(crate) fn screen_to_mat(screen: Rect) -> glam::Mat4 {
         0.,
         1.,
     )
+}
+
+impl<PipelineKey> Drop for RenderPassCore<'_, PipelineKey> {
+    /// Uploads the draws' uniforms (see `UniformStaging`). In `Drop` so it also happens when a
+    /// canvas stops early with an error.
+    fn drop(&mut self) {
+        self.uniform_staging.upload(&self.wgpu.queue);
+    }
 }

@@ -5,7 +5,7 @@ use crate::{
 
 use super::{
     canvas_core::ShaderParamsBinding,
-    canvas_state::{CanvasCommon, SharedDrawState},
+    canvas_state::{self, CanvasCommon, SharedDrawState},
     instance_buffer::InstanceArrayView,
     internal_canvas::InternalCanvas,
     AnyShaderParams, BlendMode, Color, DrawParam, Drawable, GraphicsContext, Image, InstanceArray,
@@ -387,8 +387,11 @@ impl Canvas {
         let mut state = self.current_state();
         Self::apply_state(&mut canvas, &state, None);
 
-        self.draws
-            .sort_by(|first, second| (self.sort_by)(&first.param, &second.param));
+        canvas_state::sort_draws(
+            &mut self.draws,
+            |draw: &DrawCommand| &draw.param,
+            self.sort_by,
+        );
 
         for draw in &self.draws {
             Self::apply_state(&mut canvas, &draw.state, Some(&state));

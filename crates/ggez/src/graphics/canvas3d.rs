@@ -4,7 +4,7 @@ use crate::{
 };
 
 use super::{
-    canvas_state::{CanvasCommon, SharedDrawState},
+    canvas_state::{self, CanvasCommon, SharedDrawState},
     instance_buffer::InstanceArrayView,
     internal_canvas3d::InternalCanvas3d,
     AnyShaderParams, BlendMode, Color, DrawParam3d, Drawable3d, GraphicsContext, Image, Mesh3d,
@@ -346,8 +346,11 @@ impl Canvas3d {
         state.shared.apply(None, &mut canvas);
         canvas.set_alpha_mode(state.alpha_mode);
 
-        self.draws
-            .sort_by(|first, second| (self.sort_by)(&first.param, &second.param));
+        canvas_state::sort_draws(
+            &mut self.draws,
+            |draw: &DrawCommand3d| &draw.param,
+            self.sort_by,
+        );
 
         for draw in &self.draws {
             draw.state.shared.apply(Some(&state.shared), &mut canvas);

@@ -3,10 +3,10 @@ use crate::context::Has;
 use super::{
     context::GraphicsContext,
     instance_buffer::{InstanceArrayView, InstanceBuffer},
-    Canvas3d, Draw3d, DrawParam3d, DrawUniforms3d, Drawable3d, Image, Mesh3d, Std140DrawUniforms3d,
-    WgpuContext,
+    Canvas3d, Draw3d, DrawParam3d, DrawUniforms3d, Drawable3d, Image, Mesh3d, WgpuContext,
 };
 use crevice::std140::AsStd140;
+use glam::{Mat4, Vec4};
 use std::cmp::Ordering;
 
 const DEFAULT_CAPACITY: usize = 16;
@@ -14,14 +14,28 @@ const DEFAULT_CAPACITY: usize = 16;
 /// Array of instances for fast rendering of many meshes.
 #[derive(Debug)]
 pub struct InstanceArray3d {
-    pub(crate) storage: InstanceBuffer<DrawParam3d, Std140DrawUniforms3d>,
+    pub(crate) storage: InstanceBuffer<DrawParam3d, Std140InstanceUniforms3d>,
     pub(crate) image: Image,
     pub(crate) mesh: Mesh3d,
 }
 
+/// One instance in the instance shaders' storage buffer (`DrawParam` in `instance3d.wgsl` and
+/// `instance_unordered3d.wgsl`): field order and types must match. The camera comes from the
+/// draw's own uniforms, so instances don't carry one (keeping them 80 bytes instead of 144).
+#[derive(crevice::std140::AsStd140)]
+pub(crate) struct InstanceUniforms3d {
+    color: Vec4,
+    model_transform: Mat4,
+}
+
 /// An instance's uniform: its transform and color.
-fn instance_uniform(param: &DrawParam3d) -> Std140DrawUniforms3d {
-    DrawUniforms3d::from_param(param).as_std140()
+fn instance_uniform(param: &DrawParam3d) -> Std140InstanceUniforms3d {
+    let draw_uniforms = DrawUniforms3d::from_param(param);
+    InstanceUniforms3d {
+        color: draw_uniforms.color,
+        model_transform: draw_uniforms.model_transform,
+    }
+    .as_std140()
 }
 
 impl InstanceArray3d {
