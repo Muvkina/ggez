@@ -83,7 +83,7 @@ Last status update: 2026-12-02, checked against `crates/lez/src`.
   `KeyCode` name
 - [*] P1 `is_modifier_down("Shift" | "Control" | "Alt" | "Meta")` (winit 0.31 renamed Super to Meta)
 - [ ] P1 logical keys (`winit::keyboard::Key`): `is_logical_down(...)` and friends. Deferred:
-      a fiddly mapping, and PLAN Phase 1 step 5 (`InputEvent`) may change how keys arrive.
+      a fiddly mapping. (PLAN Phase 1 step 5 is done and kept winit's key types, so it's unblocked.)
 - [ ] P1 `is_key_repeated()`. Deferred with logical keys; `key_down_event` already gets
       `repeated`.
 - [ ] Skip: `save_keyboard_state`, `new`
@@ -101,8 +101,8 @@ Last status update: 2026-12-02, checked against `crates/lez/src`.
 
 ## 6. Gamepad (`ctx.gamepad`) (P2)
 
-Deferred until after PLAN Phase 1 step 5: gamepad IDs need a design, and the host-neutral
-`InputEvent` rework changes how gamepad events arrive, so bind it once on the new path.
+Unblocked: PLAN Phase 1 step 5 is done (gamepad events still arrive through gilrs in `step_frame`,
+unchanged). What's left is the design for mapping gilrs gamepad IDs to Lua numbers.
 
 - [ ] Gamepad ID <-> Lua integer mapping (gilrs `GamepadId` is opaque) we can do a Hashmap in LuaGame
 - [ ] `list()` -> array of IDs

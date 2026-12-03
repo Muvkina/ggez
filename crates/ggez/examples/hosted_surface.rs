@@ -4,9 +4,13 @@
 //! plays the host's view, so this runs on desktop.
 //!
 //! The host does what ggez's `event::run` would otherwise do: it builds the context with
-//! `ContextBuilder::build_hosted`, reports size changes with `GraphicsContext::resize_external`,
-//! and runs each frame of an ordinary `EventHandler` game with `event::step_frame`. Window-only
-//! calls such as `set_window_title` quietly do nothing, since the window belongs to the host.
+//! `ContextBuilder::build_hosted`, passes input in with `event::handle_window_event` (winit's
+//! event types; a host on another platform builds them from its own events, and a
+//! `SurfaceResized` also records the view's new size), and runs each frame of an ordinary
+//! `EventHandler` game with `event::step_frame`. Window-only calls such as `set_window_title`
+//! quietly do nothing, since the window belongs to the host.
+//!
+//! Click to move the circle; Escape quits (ggez's default `key_down_event`).
 
 use std::sync::Arc;
 
@@ -28,6 +32,17 @@ impl EventHandler for MainState {
     fn update(&mut self, ctx: &mut Context) -> GameResult {
         // `max`: a minimized window is 0 wide, and `% 0.0` would make the position NaN for good.
         self.circle_x = (self.circle_x + 2.0) % ctx.gfx.drawable_size().0.max(1.0);
+        Ok(())
+    }
+
+    fn mouse_button_down_event(
+        &mut self,
+        _ctx: &mut Context,
+        _button: ggez::input::mouse::MouseButton,
+        x: f32,
+        _y: f32,
+    ) -> GameResult {
+        self.circle_x = x;
         Ok(())
     }
 
@@ -124,16 +139,12 @@ impl ApplicationHandler for HostApplication {
         _window_id: WindowId,
         event: WindowEvent,
     ) {
-        match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
-            // The host reports its view's new size; ggez can't see the window.
-            WindowEvent::SurfaceResized(size) => {
-                if let (Some(ctx), Some(window)) = (&mut self.ctx, &self.window) {
-                    ctx.gfx
-                        .resize_external(size.width, size.height, window.scale_factor());
-                }
+        // The host forwards its view's input and size changes; ggez can't see the window.
+        // (A scale factor change would go to `GraphicsContext::resize_external`.)
+        if let Some(ctx) = &mut self.ctx {
+            if event::handle_window_event(ctx, &mut self.state, event) == FrameOutcome::Quit {
+                event_loop.exit();
             }
-            _ => {}
         }
     }
 

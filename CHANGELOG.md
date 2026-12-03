@@ -19,6 +19,10 @@
 - `event::step_frame(ctx, state) -> FrameOutcome`: runs one frame (quit request, timer tick,
   gamepad events, `update`, `draw`, input state), for host apps that drive frames themselves.
   `event::run` uses it too.
+- `event::handle_window_event`, `handle_device_event`, `handle_suspend` and `handle_resume`:
+  the per-event logic of `event::run` as functions, so a host app can pass input (winit's event
+  types, which it can construct) and lifecycle changes to the game. With a host's view, a
+  forwarded `SurfaceResized` also records the view's new size.
 - Surface lifecycle for mobile and web: `EventHandler::suspend_event` / `resume_event` (iOS,
   Android and web), and `GraphicsContext::destroy_surface`, `create_surface` and `has_surface`,
   which `event::run` calls when Android drops and re-creates the window's surface. No frames run
