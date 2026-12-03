@@ -8,7 +8,7 @@ use mlua::{
     UserDataRefMut, Value,
 };
 
-use super::{GraphicsApi, LImage, LMesh, LScreenImage, drawable};
+use super::{GraphicsApi, LImage, LInstanceArray, LMesh, LScreenImage, drawable};
 use crate::api::context::ContextHandle;
 use crate::error::GameResultExt;
 use crate::values::{LColor, LDrawParam, LRect, blend_mode, blend_mode_name, sampler};
@@ -51,6 +51,23 @@ impl UserData for LCanvas {
                 // Mesh and Image clones are cheap handles to the same GPU buffers.
                 this.canvas_mut()?
                     .draw_textured_mesh(mesh.0.clone(), image.0.clone(), param.0);
+                Ok(())
+            },
+        );
+
+        // Draws `mesh` once per instance, each with its instance's param, textured with the
+        // array's image; `param` applies on top of all of them.
+        methods.add_method_mut(
+            "draw_instanced_mesh",
+            |_lua,
+             this,
+             (mesh, instances, param): (
+                UserDataRef<LMesh>,
+                UserDataRef<LInstanceArray>,
+                LDrawParam,
+            )| {
+                this.canvas_mut()?
+                    .draw_instanced_mesh(mesh.0.clone(), &instances.0, param.0);
                 Ok(())
             },
         );

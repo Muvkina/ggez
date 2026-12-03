@@ -216,6 +216,8 @@ export type DrawParam3d = {
     offset: Vec3?,
     -- Multiplied with the texture and vertex colors; white (the default) leaves them as is.
     color: Color?,
+    -- Draw order: canvases and ordered instance arrays draw lower z first.
+    z: number?,
 }
 
 -- How canvas3d draws transparency; see Canvas3d:set_alpha_mode.
@@ -724,6 +726,34 @@ declare extern type Mesh3d with
     function bounding_box(self): (Vec3?, Vec3?)
 end
 
+-- One image (or mesh) drawn many times in a single draw call, each instance with its own
+-- param. Draw it with canvas:draw (the image per instance) or canvas:draw_instanced_mesh.
+-- Indexes are 1-based.
+declare extern type InstanceArray with
+    function push(self, param: DrawParam?): ()
+    -- Replaces every instance.
+    function set(self, params: { DrawParam }): ()
+    -- Errors if index isn't between 1 and count().
+    function update(self, index: number, param: DrawParam?): ()
+    function clear(self): ()
+    function count(self): number
+    -- How many instances fit before the GPU buffers grow (they grow by themselves).
+    function capacity(self): number
+    -- The area the instances cover when each draws mesh, without the draw call's param; nil if
+    -- there are no instances.
+    function bounding_box(self, mesh: Mesh): Rect?
+end
+
+-- One Mesh3d drawn many times in a single draw call. Draw it with canvas3d:draw.
+declare extern type InstanceArray3d with
+    function push(self, param: DrawParam3d?): ()
+    function set(self, params: { DrawParam3d }): ()
+    function update(self, index: number, param: DrawParam3d?): ()
+    function clear(self): ()
+    function count(self): number
+    function capacity(self): number
+end
+
 -- The meshes of a glTF or OBJ file, drawn together.
 declare extern type Model with
     -- Like Mesh3d's, around all of the model's meshes.
@@ -938,6 +968,13 @@ declare extern type Graphics with
     -- (OBJ materials aren't read); glTF files bring their own textures.
     function load_model(self, path: string, image: Image?): Model
 
+    -- Instance arrays. ordered (default false) draws instances by z, lowest first, instead of in
+    -- the order they were added.
+    -- Each instance draws image (a white pixel if nil: scale it for solid rectangles).
+    function new_instance_array(self, image: Image?, ordered: boolean?): InstanceArray
+    -- Each instance draws mesh, textured with image or else the mesh's own texture.
+    function new_instance_array3d(self, mesh: Mesh3d, image: Image?, ordered: boolean?): InstanceArray3d
+
     -- Meshes. tolerance (default 0.1): max distance from the true curve; smaller is smoother.
     function new_circle(self, mode: DrawMode, x: number, y: number, radius: number, color: Color, tolerance: number?): Mesh
     function new_ellipse(self, mode: DrawMode, x: number, y: number, radius_x: number, radius_y: number, color: Color, tolerance: number?): Mesh
@@ -994,13 +1031,16 @@ end
 
 -- Anything canvas:draw accepts: a built-in drawable, or any table with a
 -- `draw(self, canvas, param)` method.
-export type Drawable = Image | Mesh | Text | { draw: (any, Canvas, DrawParam?) -> () }
+export type Drawable = Image | Mesh | Text | InstanceArray | { draw: (any, Canvas, DrawParam?) -> () }
 
 declare extern type Canvas with
     -- `canvas:draw(image)`, `canvas:draw(mesh, {x = 10, y = 20})`, `canvas:draw(my_table)`
     function draw(self, drawable: Drawable, param: DrawParam?): ()
     -- canvas:draw draws meshes untextured; this textures mesh with image using its UVs.
     function draw_textured_mesh(self, mesh: Mesh, image: Image, param: DrawParam?): ()
+    -- Draws mesh once per instance, textured with the array's image; param applies on top of
+    -- every instance's.
+    function draw_instanced_mesh(self, mesh: Mesh, instances: InstanceArray, param: DrawParam?): ()
     -- Submits the canvas. A canvas can only be finished once.
     function finish(self, ctx: Context): ()
     function set_sampler(self, sampler: SamplerName): ()
@@ -1022,7 +1062,7 @@ end
 
 -- Anything canvas3d:draw accepts: a 3D mesh or model, or any table with a
 -- `draw(self, canvas3d, param)` method.
-export type Drawable3d = Mesh3d | Model | { draw: (any, Canvas3d, DrawParam3d?) -> () }
+export type Drawable3d = Mesh3d | Model | InstanceArray3d | { draw: (any, Canvas3d, DrawParam3d?) -> () }
 
 declare extern type Canvas3d with
     -- `canvas3d:draw(cube, { position = ggez.Vec3.new(0, 1, 0) })`

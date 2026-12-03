@@ -135,12 +135,14 @@ param)` method
 - [*] P1 `set_blend_mode(name)` / `blend_mode()`: CamelCase names (`"Alpha"`, `"Add"`, ...)
 - [*] P1 `set_sampler("Nearest" | "Linear")` / `set_default_sampler()`
 - [*] P1 `draw_textured_mesh(mesh, image, param?)`
-- [ ] P2 `draw` for `InstanceArray` and `Quad`. Deferred with section 14.
+- [*] P2 `draw` for `InstanceArray` (the array's image per instance)
+- [ ] P2 `draw` for `Quad`. Skip for now: an instance array with no image covers solid
+      rectangles.
 - [ ] P2 `set_projection` / `mul_projection` / `projection`. Deferred: needs a Mat4 value
       type (not part of the 3D bindings yet).
 - [ ] P2 `set_shader(shader)` / `set_default_shader()` / text shader variants. Deferred with
       section 15.
-- [ ] P2 `draw_instanced_mesh(mesh, instances, param)`. Deferred with section 14.
+- [*] P2 `draw_instanced_mesh(mesh, instances, param?)`
 - [ ] P2 `set_premultiplied_text(bool)`. Deferred: niche.
 - [ ] Skip / hard: `set_sort_by` (takes a `fn` pointer, not a closure), `set_shader_params`
       (generic `AsStd140` uniforms; needs a dynamic uniform design)
@@ -206,7 +208,7 @@ param)` method
       with the 3D mesh builders (`Mesh3dBuilder`) so both share one shape.
 - [ ] P2 `from_triangles`, `from_data` (raw vertices). Deferred with `MeshBuilder`.
 - [ ] P2 `new_path` (needs a lyon path-builder binding; probably skip)
-- [ ] P2 `Quad` drawable. Deferred with section 14.
+- [ ] P2 `Quad` drawable. Skip for now (see section 8).
 - [ ] Skip: `wgpu`, `vertex_count`, `index_count`, `polyline_with_vertex_builder`
 
 ## 13. Text (`ctx.graphics`)
@@ -220,15 +222,19 @@ param)` method
 - [*] P1 `ctx.graphics:load_font(name, path)`
 - [ ] P2 `glyph_positions(ctx)`. Deferred: niche.
 
-## 14. InstanceArray (P2)
+## 14. InstanceArray
 
 Unblocked: PLAN Phase 1 step 8 (done 2026-12-03) consolidated the 2D/3D instance internals
 (`graphics/instance_buffer.rs`); the public `InstanceArray` API didn't change.
 
-- [ ] `ctx.graphics:new_instance_array(image?)` / ordered variant
-- [ ] `push(param)`, `set(params)`, `update(index, param)`, `clear()`
-- [ ] `capacity()`, `resize(ctx, count)`, `image()`, `bounding_box(mesh)`
-- [ ] Skip: `set_sort_by`, `instances()`
+Done 2026-12-03 (`api/graphics/instance.rs`, example `crates/lez/examples/instances`).
+
+- [*] `ctx.graphics:new_instance_array(image?, ordered?)`; `ordered` draws by `z`
+- [*] `push(param)`, `set(params)`, `update(index, param)` (1-based; out of range errors, where
+  ggez ignores it), `clear()`
+- [*] `count()`, `capacity()`, `bounding_box(mesh)`
+- [ ] Skip: `resize` (the buffers grow by themselves), `image()`, `set_sort_by` (takes a `fn`
+  pointer), `instances()` (would copy every param per call)
 
 ## 15. Shaders / Sampler / BlendMode (P2)
 
@@ -288,7 +294,9 @@ dynamic-uniform design.
 - [*] P1 `new_cube(size, image?)`, `new_pyramid(base_size, height, image?, invert?)`,
   `new_plane(size, image?, invert?)`, Mesh3d `bounding_box()`
 - [*] P1 `load_model(path, image?)` (glTF/OBJ), Model `bounding_box()`
-- [ ] P2 `InstanceArray3d`. Deferred: bind together with the 2D InstanceArray (section 14).
+- [*] P2 `new_instance_array3d(mesh, image?, ordered?)` (`image` defaults to the mesh's texture),
+  same methods as the 2D array without `bounding_box`; drawn with `canvas3d:draw`
+- [*] P2 DrawParam3d `z`: draw order for canvases and ordered arrays
 - [ ] P2 MSAA and screen-image 3D canvases (`from_msaa`, `from_screen_image`). Deferred: the
   window canvas already uses the window's MSAA.
 - [ ] P2 `set_projection` / raw matrices and DrawParam3d `transform`. Deferred: needs a Mat4

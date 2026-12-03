@@ -92,6 +92,8 @@
 - ggez builds with only the `obj` or only the `gltf` feature (before, only both together
   compiled). `Model::from_bytes` tries the formats whose feature is enabled.
 - Loading an OBJ file with UVs and normals no longer prints every vertex.
+- `Canvas3d` reuses one depth image while the target's size and sample count stay the same,
+  instead of creating one for every canvas (every frame).
 - Instance arrays reuse their GPU buffers when they're big enough, instead of creating new ones
   on every change (a second change within one frame still gets new buffers, so earlier draws in
   that frame keep their data).

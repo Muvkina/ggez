@@ -144,10 +144,9 @@ impl Canvas3d {
         resolve: Option<Image>,
         clear: Option<Color>,
     ) -> Self {
-        // The depth attachment needs the same sample count as the color target (MSAA).
-        let target_depth =
-            Image::new_depth_canvas_image(gfx, target.width(), target.height(), target.samples());
         let gfx = gfx.retrieve();
+        // The depth attachment needs the same sample count as the color target (MSAA).
+        let target_depth = gfx.depth_image(target.width(), target.height(), target.samples());
         Canvas3d {
             wgpu: gfx.wgpu.clone(),
             frame_number: gfx.frame_number,
@@ -375,8 +374,8 @@ pub(crate) struct DrawState3d {
 /// Rendered version of mesh slimmed down
 #[derive(Clone, Debug)]
 pub struct RenderedMesh3d {
-    pub(crate) vert_buffer: Arc<wgpu::Buffer>,
-    pub(crate) ind_buffer: Arc<wgpu::Buffer>,
+    pub(crate) vert_buffer: wgpu::Buffer,
+    pub(crate) ind_buffer: wgpu::Buffer,
     pub(crate) texture: Option<Image>,
     pub(crate) ind_len: usize,
 }

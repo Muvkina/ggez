@@ -2,17 +2,17 @@
 
 use mlua::{AnyUserData, Error as LuaError, FromLua, Function, Lua, Result as LuaResult, Value};
 
-use super::{LCanvas, LImage, LMesh, LText};
+use super::{LCanvas, LImage, LInstanceArray, LMesh, LText};
 use crate::values::LDrawParam;
 #[cfg(feature = "3d")]
 use {
-    super::{LCanvas3d, LMesh3d, LModel},
+    super::{LCanvas3d, LInstanceArray3d, LMesh3d, LModel},
     crate::values::LDrawParam3d,
 };
 
 /// Implements `canvas:draw(drawable, param?)`.
 ///
-/// A drawable is either a built-in userdata (Image, Mesh, Text) or any Lua table with a
+/// A drawable is either a built-in userdata (Image, Mesh, Text, InstanceArray) or any Lua table with a
 /// `draw(self, canvas, param)` method. `Canvas::draw` takes `&impl Drawable`, so built-ins
 /// are dispatched by trying each type; add one branch per newly bound drawable type.
 pub(super) fn draw(
@@ -44,14 +44,16 @@ pub(super) fn draw(
         canvas.draw(&mesh.0, param.0);
     } else if let Ok(text) = drawable_userdata.borrow::<LText>() {
         canvas.draw(&text.0, param.0);
+    } else if let Ok(instances) = drawable_userdata.borrow::<LInstanceArray>() {
+        canvas.draw(&instances.0, param.0);
     } else {
         return Err(LuaError::runtime("canvas:draw expects a drawable"));
     }
     Ok(())
 }
 
-/// Implements `canvas3d:draw(drawable, param?)`, like [`draw`] for 2D: a Mesh3d, a Model, or a
-/// Lua table with a `draw(self, canvas3d, param)` method.
+/// Implements `canvas3d:draw(drawable, param?)`, like [`draw`] for 2D: a Mesh3d, a Model, an
+/// InstanceArray3d, or a Lua table with a `draw(self, canvas3d, param)` method.
 #[cfg(feature = "3d")]
 pub(super) fn draw3d(
     lua: &Lua,
@@ -78,6 +80,8 @@ pub(super) fn draw3d(
         canvas.draw(&mesh.0, param.0);
     } else if let Ok(model) = drawable_userdata.borrow::<LModel>() {
         canvas.draw(&model.0, param.0);
+    } else if let Ok(instances) = drawable_userdata.borrow::<LInstanceArray3d>() {
+        canvas.draw(&instances.0, param.0);
     } else {
         return Err(LuaError::runtime("canvas3d:draw expects a 3D drawable"));
     }

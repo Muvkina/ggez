@@ -74,11 +74,14 @@ impl FromLua for LDrawParam {
 
 /// The keys a 3D draw param table may have.
 #[cfg(feature = "3d")]
-const DRAW_PARAM_3D_KEYS: [&str; 6] = ["position", "rotation", "scale", "pivot", "offset", "color"];
+const DRAW_PARAM_3D_KEYS: [&str; 7] = [
+    "position", "rotation", "scale", "pivot", "offset", "color", "z",
+];
 
 /// A `DrawParam3d` from an optional Lua table; `nil` means `DrawParam3d::default()`. Fields:
 /// `position` (Vec3), `rotation` (Quat), `scale` (number or Vec3), `pivot` and `offset`
-/// (Vec3), and `color`. Unknown keys are errors, so a typo isn't silently ignored.
+/// (Vec3), `color`, and `z` (draw order: canvases and ordered instance arrays draw lower `z`
+/// first). Unknown keys are errors, so a typo isn't silently ignored.
 #[cfg(feature = "3d")]
 pub struct LDrawParam3d(pub ggez::graphics::DrawParam3d);
 
@@ -116,6 +119,9 @@ impl FromLua for LDrawParam3d {
         }
         if let Some(color) = table.get::<Option<LColor>>("color")? {
             param = param.color(color.0);
+        }
+        if let Some(z_index) = table.get::<Option<i32>>("z")? {
+            param.z = z_index;
         }
         Ok(LDrawParam3d(param))
     }

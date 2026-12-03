@@ -104,9 +104,41 @@ pub struct GraphicsContext {
     /// Counts `begin_frame` calls. Instance arrays use it to tell whether their GPU buffers may
     /// already be used by a draw recorded earlier in the same frame.
     pub(crate) frame_number: u64,
+
+    /// The depth image `Canvas3d`s draw with, reused while the target's size and sample count
+    /// stay the same instead of creating one per canvas (every frame). Sharing it is safe: each
+    /// 3D pass clears it when it begins, and passes run one after another. A `Mutex` because
+    /// canvases are created through `&GraphicsContext`.
+    #[cfg(feature = "3d")]
+    depth_image: std::sync::Mutex<Option<Image>>,
 }
 
 impl GraphicsContext {
+    /// A depth image for a `width` by `height` target with `samples` samples (see `depth_image`).
+    #[cfg(feature = "3d")]
+    pub(crate) fn depth_image(&self, width: u32, height: u32, samples: u32) -> Image {
+        // A panic while holding the lock can't leave the slot half-written, so a poisoned lock
+        // is still safe to use.
+        let mut cached = self
+            .depth_image
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match &*cached {
+            Some(image)
+                if image.width() == width
+                    && image.height() == height
+                    && image.samples() == samples =>
+            {
+                image.clone()
+            }
+            _ => {
+                let image = Image::new_depth_canvas_image(self, width, height, samples);
+                *cached = Some(image.clone());
+                image
+            }
+        }
+    }
+
     /// Creates the graphics context for `host`: a window made with
     /// [`create_window`](Self::create_window) (an `Arc<dyn Window>` converts), or another app's
     /// view ([`ExternalSurface`](super::ExternalSurface)).
@@ -483,6 +515,8 @@ impl GraphicsContext {
             bind_group: None,
             external_resize_pending: false,
             frame_number: 0,
+            #[cfg(feature = "3d")]
+            depth_image: std::sync::Mutex::new(None),
         };
 
         this.set_window_mode(&conf.window_mode)?;

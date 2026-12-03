@@ -35,7 +35,6 @@ obj = ["dep:obj-rs", "3d"]
 [dependencies]
 bitflags = "2.1"
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
-directories.workspace = true
 wgpu = "30"
 glyph_brush = "0.7"
 # Pinned exactly: 0.31 is in beta, and a new beta may change the API. Move to 0.31.0 stable when released.
@@ -78,6 +77,8 @@ num-traits = "0.2"
 # Natively, waits for the async GPU setup, which finishes immediately there.
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
 pollster = "1.0"
+# The user's data and config folders; browsers keep saves in memory instead.
+directories.workspace = true
 
 # In browsers, runs the async GPU setup on the page's event loop; already a dependency of wgpu.
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]

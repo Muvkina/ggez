@@ -20,7 +20,6 @@ use std::path::Path;
 
 use glam::Vec3;
 use mint::{Vector2, Vector3};
-use std::sync::Arc;
 use wgpu::{util::DeviceExt, vertex_attr_array};
 
 use crate::graphics::{Drawable3d, GraphicsContext};
@@ -635,10 +634,10 @@ impl Mesh3dBuilder {
                 usage: wgpu::BufferUsages::INDEX,
             });
         let mut mesh = Mesh3d {
-            vert_buffer: Arc::new(verts),
+            vert_buffer: verts,
             vertices: self.vertices.clone(),
             indices: self.indices.clone(),
-            ind_buffer: Arc::new(inds),
+            ind_buffer: inds,
             texture: self.texture.clone(),
             aabb: None,
         };
@@ -650,8 +649,9 @@ impl Mesh3dBuilder {
 /// A 3d Mesh that can be rendered to `Canvas3d`
 #[derive(Clone, Debug)]
 pub struct Mesh3d {
-    pub(crate) vert_buffer: Arc<wgpu::Buffer>,
-    pub(crate) ind_buffer: Arc<wgpu::Buffer>,
+    // `wgpu::Buffer` clones are cheap handles to the same GPU buffer.
+    pub(crate) vert_buffer: wgpu::Buffer,
+    pub(crate) ind_buffer: wgpu::Buffer,
     /// The texture of this Mesh if any
     pub texture: Option<Image>,
     /// Vector of the vertices that make up this mesh

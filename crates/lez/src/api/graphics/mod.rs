@@ -4,6 +4,7 @@
 mod canvas;
 mod drawable;
 mod image;
+mod instance;
 mod mesh;
 mod text;
 
@@ -12,6 +13,9 @@ pub use canvas::LCanvas;
 pub use canvas::LCanvas3d;
 pub(crate) use image::check_sample_count;
 pub use image::{LImage, LScreenImage};
+pub use instance::LInstanceArray;
+#[cfg(feature = "3d")]
+pub use instance::LInstanceArray3d;
 pub use mesh::LMesh;
 #[cfg(feature = "3d")]
 pub use mesh::{LMesh3d, LModel};
@@ -32,6 +36,7 @@ impl UserData for GraphicsApi {
         canvas::add_graphics_methods(methods);
         mesh::add_graphics_methods(methods);
         text::add_graphics_methods(methods);
+        instance::add_graphics_methods(methods);
         #[cfg(feature = "3d")]
         {
             canvas::add_graphics_methods_3d(methods);
