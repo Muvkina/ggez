@@ -3,13 +3,14 @@
 //! platform handles of the view to draw into (`ExternalSurface`). Here a plain winit window
 //! plays the host's view, so this runs on desktop.
 //!
-//! The host drives everything ggez's `event::run` would otherwise do: it builds the context with
+//! The host does what ggez's `event::run` would otherwise do: it builds the context with
 //! `ContextBuilder::build_hosted`, reports size changes with `GraphicsContext::resize_external`,
-//! and renders frames with `begin_frame` / `end_frame`. Window-only calls such as
-//! `set_window_title` quietly do nothing, since the window belongs to the host.
+//! and runs each frame of an ordinary `EventHandler` game with `event::step_frame`. Window-only
+//! calls such as `set_window_title` quietly do nothing, since the window belongs to the host.
 
 use std::sync::Arc;
 
+use ggez::event::{self, EventHandler, FrameOutcome};
 use ggez::graphics::{self, Color, DrawMode, ExternalSurface, Text};
 use ggez::{Context, ContextBuilder, GameError, GameResult};
 
@@ -18,15 +19,50 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowAttributes, WindowId};
 
+/// An ordinary ggez game; nothing in it knows it runs inside a host app.
+struct MainState {
+    circle_x: f32,
+}
+
+impl EventHandler for MainState {
+    fn update(&mut self, ctx: &mut Context) -> GameResult {
+        // `max`: a minimized window is 0 wide, and `% 0.0` would make the position NaN for good.
+        self.circle_x = (self.circle_x + 2.0) % ctx.gfx.drawable_size().0.max(1.0);
+        Ok(())
+    }
+
+    fn draw(&mut self, ctx: &mut Context) -> GameResult {
+        let mut canvas = graphics::Canvas::from_frame(ctx, Color::from([0.1, 0.2, 0.3, 1.0]));
+        let circle = graphics::Mesh::new_circle(
+            ctx,
+            DrawMode::fill(),
+            ggez::glam::Vec2::new(0.0, 0.0),
+            60.0,
+            1.0,
+            Color::WHITE,
+        )?;
+        canvas.draw(&circle, ggez::glam::Vec2::new(self.circle_x, 200.0));
+        let (drawable_width, drawable_height) = ctx.gfx.drawable_size();
+        let window_position = ctx.gfx.window_position()?;
+        let info = Text::new(format!(
+            "Drawn by ggez into the host's view: {drawable_width}x{drawable_height} pixels\n\
+             window_position() without a window: ({}, {})",
+            window_position.x, window_position.y
+        ));
+        canvas.draw(&info, ggez::glam::Vec2::new(16.0, 16.0));
+        canvas.finish(ctx)
+    }
+}
+
 struct HostApplication {
     /// Held until the host's window exists.
     builder: Option<ContextBuilder>,
+    state: MainState,
     // Declared before `window`: fields drop in declaration order, and the context (with its
     // surface) must be gone before the window it draws into (`ExternalSurface::new`'s rule).
     ctx: Option<Context>,
     /// The host's own window, standing in for an app's view.
     window: Option<Arc<dyn Window>>,
-    circle_x: f32,
 }
 
 impl HostApplication {
@@ -69,39 +105,6 @@ impl HostApplication {
         self.window = Some(window);
         Ok(())
     }
-
-    fn draw(&mut self) -> GameResult {
-        let Some(ctx) = &mut self.ctx else {
-            return Ok(());
-        };
-        ctx.time.tick();
-        // `max`: a minimized window is 0 wide, and `% 0.0` would make the position NaN for good.
-        self.circle_x = (self.circle_x + 2.0) % ctx.gfx.drawable_size().0.max(1.0);
-
-        if !ctx.gfx.begin_frame()? {
-            return Ok(());
-        }
-        let mut canvas = graphics::Canvas::from_frame(ctx, Color::from([0.1, 0.2, 0.3, 1.0]));
-        let circle = graphics::Mesh::new_circle(
-            ctx,
-            DrawMode::fill(),
-            ggez::glam::Vec2::new(0.0, 0.0),
-            60.0,
-            1.0,
-            Color::WHITE,
-        )?;
-        canvas.draw(&circle, ggez::glam::Vec2::new(self.circle_x, 200.0));
-        let (drawable_width, drawable_height) = ctx.gfx.drawable_size();
-        let window_position = ctx.gfx.window_position()?;
-        let info = Text::new(format!(
-            "Drawn by ggez into the host's view: {drawable_width}x{drawable_height} pixels\n\
-             window_position() without a window: ({}, {})",
-            window_position.x, window_position.y
-        ));
-        canvas.draw(&info, ggez::glam::Vec2::new(16.0, 16.0));
-        canvas.finish(ctx)?;
-        ctx.gfx.end_frame()
-    }
 }
 
 impl ApplicationHandler for HostApplication {
@@ -134,10 +137,12 @@ impl ApplicationHandler for HostApplication {
         }
     }
 
+    // The host's frame callback (a display link on iOS): one ggez frame per call.
     fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
-        if let Err(error) = self.draw() {
-            eprintln!("Error while drawing: {error}");
-            event_loop.exit();
+        if let Some(ctx) = &mut self.ctx {
+            if event::step_frame(ctx, &mut self.state) == FrameOutcome::Quit {
+                event_loop.exit();
+            }
         }
     }
 }
@@ -145,9 +150,9 @@ impl ApplicationHandler for HostApplication {
 pub fn main() -> GameResult {
     let app = HostApplication {
         builder: Some(ContextBuilder::new("hosted_surface", "ggez")),
+        state: MainState { circle_x: 0.0 },
         ctx: None,
         window: None,
-        circle_x: 0.0,
     };
     EventLoop::new()?
         .run_app(app)

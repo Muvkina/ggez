@@ -584,26 +584,11 @@ where
         + HasMut<crate::timer::TimeContext>,
 {
     fn new_events(&mut self, event_loop: &dyn ActiveEventLoop, _: StartCause) {
-        if HasMut::<ContextFields>::retrieve_mut(&mut self.ctx).quit_requested {
-            let res = self.state.quit_event(&mut self.ctx);
-            HasMut::<ContextFields>::retrieve_mut(&mut self.ctx).quit_requested = false;
-            if let Ok(false) = res {
-                HasMut::<ContextFields>::retrieve_mut(&mut self.ctx).continuing = false;
-            } else if catch_error(
-                &mut self.ctx,
-                res,
-                &mut self.state,
-                event_loop,
-                ErrorOrigin::QuitEvent,
-            ) {
-                event_loop.exit();
-            }
-        }
-        if !HasMut::<ContextFields>::retrieve_mut(&mut self.ctx).continuing {
+        // Also checked by `step_frame`; checking here too handles a quit while frames are paused.
+        if handle_quit_request(&mut self.ctx, &mut self.state) == FrameOutcome::Quit {
             event_loop.exit();
             return;
         }
-
         self.update_control_flow(event_loop);
     }
 
@@ -924,126 +909,180 @@ where
     }
 
     fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
-        // If you are writing your own event loop, make sure you include calls
-        // to `TimeContext::tick()`, `KeyboardContext::save_keyboard_state()`,
-        // `MouseContext::reset_delta()`, and `MouseContext::save_mouse_state()`.
-        //
-        // These update ggez's internal state however necessary.
-        //
-        // Make sure to include calls to `GraphicsContext::begin_frame()` and
-        // `GraphicsContext::end_frame()` before/after the drawing routine in
-        // your custom event loop.
         if self.is_paused() {
             return;
         }
-        let time = HasMut::<crate::timer::TimeContext>::retrieve_mut(&mut self.ctx);
-        time.tick();
-
-        // Handle gamepad events if necessary.
-        #[cfg(feature = "gamepad")]
-        while let Some(gilrs::Event { id, event, .. }) =
-            HasMut::<input::gamepad::GamepadContext>::retrieve_mut(&mut self.ctx).next_event()
-        {
-            match event {
-                gilrs::EventType::ButtonPressed(button, _) => {
-                    let res =
-                        self.state
-                            .gamepad_button_down_event(&mut self.ctx, button, GamepadId(id));
-                    if catch_error(
-                        &mut self.ctx,
-                        res,
-                        &mut self.state,
-                        event_loop,
-                        ErrorOrigin::GamepadButtonDownEvent,
-                    ) {
-                        return;
-                    };
-                }
-                gilrs::EventType::ButtonReleased(button, _) => {
-                    let res =
-                        self.state
-                            .gamepad_button_up_event(&mut self.ctx, button, GamepadId(id));
-                    if catch_error(
-                        &mut self.ctx,
-                        res,
-                        &mut self.state,
-                        event_loop,
-                        ErrorOrigin::GamepadButtonUpEvent,
-                    ) {
-                        return;
-                    };
-                }
-                gilrs::EventType::AxisChanged(axis, value, _) => {
-                    let res =
-                        self.state
-                            .gamepad_axis_event(&mut self.ctx, axis, value, GamepadId(id));
-                    if catch_error(
-                        &mut self.ctx,
-                        res,
-                        &mut self.state,
-                        event_loop,
-                        ErrorOrigin::GamepadAxisEvent,
-                    ) {
-                        return;
-                    };
-                }
-                _ => {}
-            }
+        if step_frame(&mut self.ctx, &mut self.state) == FrameOutcome::Quit {
+            event_loop.exit();
         }
-
-        let res = self.state.update(&mut self.ctx);
-        if catch_error(
-            &mut self.ctx,
-            res,
-            &mut self.state,
-            event_loop,
-            ErrorOrigin::Update,
-        ) {
-            return;
-        };
-
-        // Try to begin a frame. On some platforms (e.g. macOS Metal),
-        // the surface may be occluded, in which case we gracefully skip
-        // drawing this frame instead of blocking.
-        match HasMut::<GraphicsContext>::retrieve_mut(&mut self.ctx).begin_frame() {
-            Ok(true) => {
-                if let Err(e) = self.state.draw(&mut self.ctx) {
-                    error!("Error on EventHandler::draw(): {e:?}");
-                    eprintln!("Error on EventHandler::draw(): {e:?}");
-                    if self.state.on_error(&mut self.ctx, ErrorOrigin::Draw, e) {
-                        event_loop.exit();
-                        return;
-                    }
-                }
-
-                if let Err(e) = HasMut::<GraphicsContext>::retrieve_mut(&mut self.ctx).end_frame() {
-                    error!("Error on GraphicsContext::end_frame(): {e:?}");
-                    eprintln!("Error on GraphicsContext::end_frame(): {e:?}");
-                    event_loop.exit();
-                }
-            }
-            Ok(false) => {
-                // Surface unavailable (occluded) — skip drawing this frame.
-            }
-            Err(e) => {
-                error!("Error on GraphicsContext::begin_frame(): {e:?}");
-                eprintln!("Error on GraphicsContext::begin_frame(): {e:?}");
-                event_loop.exit();
-            }
-        }
-
-        // reset the mouse delta for the next frame
-        // necessary because it's calculated cumulatively each cycle
-        HasMut::<input::mouse::MouseContext>::retrieve_mut(&mut self.ctx).reset_delta();
-
-        // Copy the state of the keyboard into the KeyboardContext
-        // and the mouse into the MouseContext
-        HasMut::<input::keyboard::KeyboardContext>::retrieve_mut(&mut self.ctx)
-            .save_keyboard_state();
-        HasMut::<input::mouse::MouseContext>::retrieve_mut(&mut self.ctx).save_mouse_state();
     }
 }
 
+/// Whether the game keeps running after [`step_frame`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
+pub enum FrameOutcome {
+    /// Keep calling `step_frame`.
+    Continue,
+    /// The game quit (`ctx.request_quit()` that `quit_event` didn't cancel) or hit an error
+    /// `on_error` called fatal. Stop calling `step_frame` and drop the context.
+    Quit,
+}
+
+/// Runs one frame of the game: handles a pending quit request, ticks the timer, delivers
+/// gamepad events, calls `update`, then `draw` between `begin_frame` and `end_frame`, and saves
+/// the keyboard and mouse state for the `is_just_pressed`-style queries.
+///
+/// [`run`] calls this for every frame. Call it yourself when another app drives the frames,
+/// such as a host app drawing into its own view (see `examples/hosted_surface.rs`): once per
+/// display refresh, after passing that frame's input to the context. Errors from the
+/// callbacks go to [`EventHandler::on_error`].
+pub fn step_frame<S, C, E>(ctx: &mut C, state: &mut S) -> FrameOutcome
+where
+    S: EventHandler<C, E>,
+    E: std::fmt::Debug,
+    C: HasMut<ContextFields>
+        + HasMut<GraphicsContext>
+        + HasMut<input::keyboard::KeyboardContext>
+        + HasMut<input::mouse::MouseContext>
+        + HasMut<GamepadContext>
+        + HasMut<crate::timer::TimeContext>,
+{
+    let outcome = run_frame(ctx, state);
+    if outcome == FrameOutcome::Quit {
+        // Once quit, every later call returns `Quit` before running anything (winit can call
+        // `about_to_wait` many more times before its loop actually ends).
+        HasMut::<ContextFields>::retrieve_mut(ctx).continuing = false;
+    }
+    outcome
+}
+
+/// The body of [`step_frame`].
+fn run_frame<S, C, E>(ctx: &mut C, state: &mut S) -> FrameOutcome
+where
+    S: EventHandler<C, E>,
+    E: std::fmt::Debug,
+    C: HasMut<ContextFields>
+        + HasMut<GraphicsContext>
+        + HasMut<input::keyboard::KeyboardContext>
+        + HasMut<input::mouse::MouseContext>
+        + HasMut<GamepadContext>
+        + HasMut<crate::timer::TimeContext>,
+{
+    if handle_quit_request(ctx, state) == FrameOutcome::Quit {
+        return FrameOutcome::Quit;
+    }
+    HasMut::<crate::timer::TimeContext>::retrieve_mut(ctx).tick();
+
+    #[cfg(feature = "gamepad")]
+    while let Some(gilrs::Event { id, event, .. }) =
+        HasMut::<GamepadContext>::retrieve_mut(ctx).next_event()
+    {
+        let (result, origin) = match event {
+            gilrs::EventType::ButtonPressed(button, _) => (
+                state.gamepad_button_down_event(ctx, button, GamepadId(id)),
+                ErrorOrigin::GamepadButtonDownEvent,
+            ),
+            gilrs::EventType::ButtonReleased(button, _) => (
+                state.gamepad_button_up_event(ctx, button, GamepadId(id)),
+                ErrorOrigin::GamepadButtonUpEvent,
+            ),
+            gilrs::EventType::AxisChanged(axis, value, _) => (
+                state.gamepad_axis_event(ctx, axis, value, GamepadId(id)),
+                ErrorOrigin::GamepadAxisEvent,
+            ),
+            _ => continue,
+        };
+        if is_fatal_error(ctx, result, state, origin) {
+            return FrameOutcome::Quit;
+        }
+    }
+
+    let update_result = state.update(ctx);
+    if is_fatal_error(ctx, update_result, state, ErrorOrigin::Update) {
+        return FrameOutcome::Quit;
+    }
+
+    let mut outcome = FrameOutcome::Continue;
+    // `Ok(false)`: the surface is occluded or destroyed, so this frame isn't drawn.
+    match HasMut::<GraphicsContext>::retrieve_mut(ctx).begin_frame() {
+        Ok(true) => {
+            let draw_result = state.draw(ctx);
+            if is_fatal_error(ctx, draw_result, state, ErrorOrigin::Draw) {
+                return FrameOutcome::Quit;
+            }
+            if let Err(error) = HasMut::<GraphicsContext>::retrieve_mut(ctx).end_frame() {
+                error!("Error on GraphicsContext::end_frame(): {error:?}");
+                eprintln!("Error on GraphicsContext::end_frame(): {error:?}");
+                outcome = FrameOutcome::Quit;
+            }
+        }
+        Ok(false) => {}
+        Err(error) => {
+            error!("Error on GraphicsContext::begin_frame(): {error:?}");
+            eprintln!("Error on GraphicsContext::begin_frame(): {error:?}");
+            outcome = FrameOutcome::Quit;
+        }
+    }
+
+    // The mouse delta adds up over a frame, so it starts from zero for the next one.
+    HasMut::<input::mouse::MouseContext>::retrieve_mut(ctx).reset_delta();
+    // The "previous frame" state behind `is_key_just_pressed` and similar queries.
+    HasMut::<input::keyboard::KeyboardContext>::retrieve_mut(ctx).save_keyboard_state();
+    HasMut::<input::mouse::MouseContext>::retrieve_mut(ctx).save_mouse_state();
+    outcome
+}
+
+/// Handles `ctx.request_quit()`: asks `quit_event`, which can cancel it. Returns `Quit` once the
+/// game should stop.
+fn handle_quit_request<S, C, E>(ctx: &mut C, state: &mut S) -> FrameOutcome
+where
+    S: EventHandler<C, E>,
+    E: std::fmt::Debug,
+    C: HasMut<ContextFields> + HasMut<input::mouse::MouseContext>,
+{
+    if HasMut::<ContextFields>::retrieve_mut(ctx).quit_requested {
+        let quit_result = state.quit_event(ctx);
+        HasMut::<ContextFields>::retrieve_mut(ctx).quit_requested = false;
+        match quit_result {
+            Ok(false) => HasMut::<ContextFields>::retrieve_mut(ctx).continuing = false,
+            Ok(true) => {}
+            Err(error) => {
+                if is_fatal_error(ctx, Err::<(), E>(error), state, ErrorOrigin::QuitEvent) {
+                    return FrameOutcome::Quit;
+                }
+            }
+        }
+    }
+    if HasMut::<ContextFields>::retrieve_mut(ctx).continuing {
+        FrameOutcome::Continue
+    } else {
+        FrameOutcome::Quit
+    }
+}
+
+/// Reports an error from an `EventHandler` callback to `on_error`, and returns whether it was
+/// fatal (the game should stop).
+fn is_fatal_error<T, C, E, S>(
+    ctx: &mut C,
+    event_result: Result<T, E>,
+    state: &mut S,
+    origin: ErrorOrigin,
+) -> bool
+where
+    S: EventHandler<C, E>,
+    E: std::fmt::Debug,
+    C: HasMut<ContextFields> + HasMut<input::mouse::MouseContext>,
+{
+    if let Err(error) = event_result {
+        error!("Error on EventHandler {origin:?}: {error:?}");
+        eprintln!("Error on EventHandler {origin:?}: {error:?}");
+        return state.on_error(ctx, origin, error);
+    }
+    false
+}
+
+/// [`is_fatal_error`] for the winit handler: a fatal error also exits the event loop.
 fn catch_error<T, C, E, S>(
     ctx: &mut C,
     event_result: Result<T, E>,
@@ -1052,19 +1091,15 @@ fn catch_error<T, C, E, S>(
     origin: ErrorOrigin,
 ) -> bool
 where
-    S: EventHandler<C, E> + 'static,
+    S: EventHandler<C, E>,
     E: std::fmt::Debug,
     C: HasMut<ContextFields> + HasMut<input::mouse::MouseContext>,
 {
-    if let Err(e) = event_result {
-        error!("Error on EventHandler {origin:?}: {e:?}");
-        eprintln!("Error on EventHandler {origin:?}: {e:?}");
-        if state.on_error(ctx, origin, e) {
-            event_loop.exit();
-            return true;
-        }
+    let fatal = is_fatal_error(ctx, event_result, state, origin);
+    if fatal {
+        event_loop.exit();
     }
-    false
+    fatal
 }
 
 /// True for finger touches. Mice and pens (tablet tools) are handled as the mouse.

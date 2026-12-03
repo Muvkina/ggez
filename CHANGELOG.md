@@ -12,6 +12,9 @@
   window-only calls (title, position, icon, fullscreen, `set_mode`, the cursor) quietly do
   nothing and the window getters return neutral values. See `examples/hosted_surface.rs`.
 - `GraphicsContext::scale_factor()`.
+- `event::step_frame(ctx, state) -> FrameOutcome`: runs one frame (quit request, timer tick,
+  gamepad events, `update`, `draw`, input state), for host apps that drive frames themselves.
+  `event::run` uses it too.
 - Surface lifecycle for mobile and web: `EventHandler::suspend_event` / `resume_event` (iOS,
   Android and web), and `GraphicsContext::destroy_surface`, `create_surface` and `has_surface`,
   which `event::run` calls when Android drops and re-creates the window's surface. No frames run
@@ -57,6 +60,8 @@
 
 ## Fixed
 
+- After a fatal error (`on_error` returning `true`), `update` no longer keeps running for more
+  frames while winit shuts down its event loop.
 - No more wgpu panic ("non-existent resource SurfaceId") when the game stops because of an error
   in `draw`.
 - `BlendMode::LIGHTEN` and `BlendMode::DARKEN` no longer panic in wgpu (min/max blending needs
