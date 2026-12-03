@@ -1,0 +1,155 @@
+//! Drawing into a view owned by another app, the way an editor app (such as lez's planned iPad
+//! editor) hosts ggez: the app owns the window and its event loop, and ggez only gets the raw
+//! platform handles of the view to draw into (`ExternalSurface`). Here a plain winit window
+//! plays the host's view, so this runs on desktop.
+//!
+//! The host drives everything ggez's `event::run` would otherwise do: it builds the context with
+//! `ContextBuilder::build_hosted`, reports size changes with `GraphicsContext::resize_external`,
+//! and renders frames with `begin_frame` / `end_frame`. Window-only calls such as
+//! `set_window_title` quietly do nothing, since the window belongs to the host.
+
+use std::sync::Arc;
+
+use ggez::graphics::{self, Color, DrawMode, ExternalSurface, Text};
+use ggez::{Context, ContextBuilder, GameError, GameResult};
+
+use winit::application::ApplicationHandler;
+use winit::event::WindowEvent;
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::window::{Window, WindowAttributes, WindowId};
+
+struct HostApplication {
+    /// Held until the host's window exists.
+    builder: Option<ContextBuilder>,
+    // Declared before `window`: fields drop in declaration order, and the context (with its
+    // surface) must be gone before the window it draws into (`ExternalSurface::new`'s rule).
+    ctx: Option<Context>,
+    /// The host's own window, standing in for an app's view.
+    window: Option<Arc<dyn Window>>,
+    circle_x: f32,
+}
+
+impl HostApplication {
+    /// Creates the host's window, then a ggez context drawing into it through raw handles.
+    fn start(&mut self, event_loop: &dyn ActiveEventLoop) -> GameResult {
+        let Some(builder) = self.builder.take() else {
+            return Ok(());
+        };
+        let window: Arc<dyn Window> = Arc::from(event_loop.create_window(
+            WindowAttributes::default().with_title("Host app (ggez draws inside)"),
+        )?);
+
+        let window_handle = window
+            .rwh_06_window_handle()
+            .window_handle()
+            .map_err(|error| GameError::WindowError(error.to_string()))?
+            .as_raw();
+        let display_handle = window
+            .rwh_06_display_handle()
+            .display_handle()
+            .map_err(|error| GameError::WindowError(error.to_string()))?
+            .as_raw();
+        let size = window.surface_size();
+        // SAFETY: the handles come from `window`, which `self.window` keeps alive until after
+        // `self.ctx` (and with it the surface) is dropped; see the field order above.
+        let surface = unsafe {
+            ExternalSurface::new(
+                window_handle,
+                Some(display_handle),
+                size.width,
+                size.height,
+                window.scale_factor(),
+            )
+        };
+
+        let ctx = pollster::block_on(builder.build_hosted(surface))?;
+        // The window belongs to the host, so this quietly does nothing.
+        ctx.gfx.set_window_title("ignored: the host owns the title");
+        self.ctx = Some(ctx);
+        self.window = Some(window);
+        Ok(())
+    }
+
+    fn draw(&mut self) -> GameResult {
+        let Some(ctx) = &mut self.ctx else {
+            return Ok(());
+        };
+        ctx.time.tick();
+        // `max`: a minimized window is 0 wide, and `% 0.0` would make the position NaN for good.
+        self.circle_x = (self.circle_x + 2.0) % ctx.gfx.drawable_size().0.max(1.0);
+
+        if !ctx.gfx.begin_frame()? {
+            return Ok(());
+        }
+        let mut canvas = graphics::Canvas::from_frame(ctx, Color::from([0.1, 0.2, 0.3, 1.0]));
+        let circle = graphics::Mesh::new_circle(
+            ctx,
+            DrawMode::fill(),
+            ggez::glam::Vec2::new(0.0, 0.0),
+            60.0,
+            1.0,
+            Color::WHITE,
+        )?;
+        canvas.draw(&circle, ggez::glam::Vec2::new(self.circle_x, 200.0));
+        let (drawable_width, drawable_height) = ctx.gfx.drawable_size();
+        let window_position = ctx.gfx.window_position()?;
+        let info = Text::new(format!(
+            "Drawn by ggez into the host's view: {drawable_width}x{drawable_height} pixels\n\
+             window_position() without a window: ({}, {})",
+            window_position.x, window_position.y
+        ));
+        canvas.draw(&info, ggez::glam::Vec2::new(16.0, 16.0));
+        canvas.finish(ctx)?;
+        ctx.gfx.end_frame()
+    }
+}
+
+impl ApplicationHandler for HostApplication {
+    fn can_create_surfaces(&mut self, event_loop: &dyn ActiveEventLoop) {
+        match self.start(event_loop) {
+            Ok(()) => event_loop.set_control_flow(ControlFlow::Poll),
+            Err(error) => {
+                eprintln!("Could not start: {error}");
+                event_loop.exit();
+            }
+        }
+    }
+
+    fn window_event(
+        &mut self,
+        event_loop: &dyn ActiveEventLoop,
+        _window_id: WindowId,
+        event: WindowEvent,
+    ) {
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            // The host reports its view's new size; ggez can't see the window.
+            WindowEvent::SurfaceResized(size) => {
+                if let (Some(ctx), Some(window)) = (&mut self.ctx, &self.window) {
+                    ctx.gfx
+                        .resize_external(size.width, size.height, window.scale_factor());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
+        if let Err(error) = self.draw() {
+            eprintln!("Error while drawing: {error}");
+            event_loop.exit();
+        }
+    }
+}
+
+pub fn main() -> GameResult {
+    let app = HostApplication {
+        builder: Some(ContextBuilder::new("hosted_surface", "ggez")),
+        ctx: None,
+        window: None,
+        circle_x: 0.0,
+    };
+    EventLoop::new()?
+        .run_app(app)
+        .map_err(GameError::EventLoopError)
+}

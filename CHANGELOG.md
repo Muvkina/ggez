@@ -6,6 +6,12 @@
 - `Filesystem::mount_first`, and `is_resource_file`, `is_resource_dir`, `read_resource` and
   `read_resource_dir`, which only search the game's own files (not the user data/config folders).
 - `event::run_custom` for custom context types.
+- Drawing into a view owned by another app (for example an editor's SwiftUI view):
+  `ExternalSurface` (raw window and display handles, size, scale factor; `unsafe` to create),
+  `ContextBuilder::build_hosted`, and `GraphicsContext::resize_external`. With such a host,
+  window-only calls (title, position, icon, fullscreen, `set_mode`, the cursor) quietly do
+  nothing and the window getters return neutral values. See `examples/hosted_surface.rs`.
+- `GraphicsContext::scale_factor()`.
 - Surface lifecycle for mobile and web: `EventHandler::suspend_event` / `resume_event` (iOS,
   Android and web), and `GraphicsContext::destroy_surface`, `create_surface` and `has_surface`,
   which `event::run` calls when Android drops and re-creates the window's surface. No frames run
@@ -30,7 +36,8 @@
     and passes it to `from_conf`, which returns a future, and `event::run_custom`'s first function
     returns a future (see `examples/custom_context.rs`). Natively these futures finish
     immediately.
-  - `GraphicsContext::window()` returns `&dyn Window`.
+  - `GraphicsContext::new` takes a `SurfaceHost` (an `Arc<dyn Window>` converts into one), and
+    `GraphicsContext::window()` returns `Option<&dyn Window>` (`None` for an external host).
   - Input comes from winit's pointer events. Mice and pens drive the mouse callbacks, fingers go
     to `touch_event` (which still emulates the mouse by default).
   - winit's own changes show up in ggez's API: `KeyCode` is `keyboard_types::Code`

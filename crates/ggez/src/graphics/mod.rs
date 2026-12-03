@@ -45,6 +45,7 @@ pub(crate) mod mesh;
 pub(crate) mod mesh3d;
 pub(crate) mod sampler;
 pub(crate) mod shader;
+pub(crate) mod surface_host;
 pub(crate) mod text;
 mod types;
 
@@ -52,7 +53,7 @@ pub use lyon::path;
 pub use lyon::tessellation::{FillOptions, FillRule, LineCap, LineJoin, StrokeOptions};
 pub use {
     self::image::*, canvas::*, context::*, draw::*, instance::*, mesh::*, sampler::*, shader::*,
-    text::*, types::*,
+    surface_host::*, text::*, types::*,
 };
 
 #[cfg(feature = "3d")]
@@ -126,9 +127,9 @@ pub fn set_window_position(
     gfx.set_window_position(position)
 }
 
-/// Returns a reference to the Winit window.
+/// Returns a reference to the Winit window, or `None` when drawing into another app's view.
 #[deprecated(since = "0.8.0", note = "Use `ctx.gfx.window` instead.")]
-pub fn window(ctx: &impl Has<GraphicsContext>) -> &dyn winit::window::Window {
+pub fn window(ctx: &impl Has<GraphicsContext>) -> Option<&dyn winit::window::Window> {
     let gfx: &GraphicsContext = ctx.retrieve();
     gfx.window()
 }

@@ -11,7 +11,7 @@ use crate::conf;
 use crate::error::GameResult;
 use crate::filesystem::Filesystem;
 use crate::graphics;
-use crate::graphics::GraphicsContext;
+use crate::graphics::{ExternalSurface, GraphicsContext, SurfaceHost};
 use crate::input;
 use crate::timer;
 
@@ -221,15 +221,12 @@ impl fmt::Debug for Context {
 }
 
 impl Context {
-    /// Tries to create a new Context for `window` using settings from the given
+    /// Tries to create a new Context drawing into `host` using settings from the given
     /// [`Conf`](../conf/struct.Conf.html) object. Usually called by
-    /// [`ContextBuilder::build_async()`](struct.ContextBuilder.html#method.build_async).
-    async fn from_conf(
-        conf: conf::Conf,
-        fs: Filesystem,
-        window: Arc<dyn Window>,
-    ) -> GameResult<Context> {
-        let graphics_context = graphics::context::GraphicsContext::new(window, &conf, &fs).await?;
+    /// [`ContextBuilder::build_async()`](struct.ContextBuilder.html#method.build_async) or
+    /// [`ContextBuilder::build_hosted()`](struct.ContextBuilder.html#method.build_hosted).
+    async fn from_conf(conf: conf::Conf, fs: Filesystem, host: SurfaceHost) -> GameResult<Context> {
+        let graphics_context = graphics::context::GraphicsContext::new(host, &conf, &fs).await?;
         #[cfg(feature = "audio")]
         let audio_context = audio::AudioContext::new(&fs)?;
         let timer_context = timer::TimeContext::new();
@@ -402,8 +399,25 @@ impl ContextBuilder {
         event_loop: &dyn ActiveEventLoop,
     ) -> impl Future<Output = GameResult<Context>> + 'static {
         self.custom_build(event_loop, |window, _game_id, conf, fs| {
-            Context::from_conf(conf, fs, window)
+            Context::from_conf(conf, fs, SurfaceHost::Winit(window))
         })
+    }
+
+    /// Builds a `Context` that draws into a view owned by another app (for example the iPad
+    /// editor's SwiftUI view), with no winit window or event loop. The host app drives
+    /// frames and input itself and reports size changes with
+    /// [`GraphicsContext::resize_external`](crate::graphics::GraphicsContext::resize_external).
+    /// Window-only calls (title, position, fullscreen, the cursor) quietly do nothing. See
+    /// `examples/hosted_surface.rs`.
+    pub fn build_hosted(
+        self,
+        surface: ExternalSurface,
+    ) -> impl Future<Output = GameResult<Context>> + 'static {
+        let prepared = self.prepare();
+        async move {
+            let (_game_id, conf, fs) = prepared?;
+            Context::from_conf(conf, fs, SurfaceHost::External(surface)).await
+        }
     }
 
     /// Like [`build_async`](Self::build_async), for a custom context type: creates the window,

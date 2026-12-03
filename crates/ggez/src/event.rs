@@ -753,7 +753,7 @@ where
                 let (x, y) = match delta {
                     MouseScrollDelta::LineDelta(x, y) => (x, y),
                     MouseScrollDelta::PixelDelta(pos) => {
-                        let scale_factor = gfx.window.scale_factor();
+                        let scale_factor = gfx.scale_factor();
                         let dpi::LogicalPosition { x, y } = pos.to_logical::<f32>(scale_factor);
                         (x, y)
                     }

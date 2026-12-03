@@ -8,6 +8,7 @@ use super::{
     image::{Image, ImageFormat},
     mesh::{Mesh, Vertex},
     sampler::{Sampler, SamplerCache},
+    surface_host::SurfaceHost,
     text::FontData,
     MeshData, ScreenImage,
 };
@@ -57,9 +58,8 @@ pub struct GraphicsContext {
     /// `None` between `destroy_surface` and `create_surface` (Android drops the native window
     /// while the app is in the background); frames are skipped then.
     pub(crate) surface: Option<wgpu::Surface<'static>>,
-    // winit 0.31's windows are trait objects (`Box<dyn Window>` from `create_window`); an `Arc`
-    // lets the wgpu surface share it.
-    pub(crate) window: Arc<dyn Window>,
+    /// The winit window or the host app's view this context draws into.
+    pub(crate) host: SurfaceHost,
     pub(crate) surface_config: wgpu::SurfaceConfiguration,
 
     pub(crate) bind_group_cache: BindGroupCache,
@@ -96,20 +96,26 @@ pub struct GraphicsContext {
     pub(crate) fs: Filesystem,
 
     bind_group: Option<([BindGroupEntryKey; 2], wgpu::BindGroup)>,
+
+    /// Set when a host app reports a new size during a frame; applied by the next `begin_frame`,
+    /// because the surface can't be reconfigured while a frame holds one of its textures.
+    external_resize_pending: bool,
 }
 
 impl GraphicsContext {
-    /// Creates the graphics context for a window made with
-    /// [`create_window`](Self::create_window).
+    /// Creates the graphics context for `host`: a window made with
+    /// [`create_window`](Self::create_window) (an `Arc<dyn Window>` converts), or another app's
+    /// view ([`ExternalSurface`](super::ExternalSurface)).
     ///
     /// It's async because browsers only hand out the GPU asynchronously. Natively the future
     /// finishes right away; `event::run` and `ContextBuilder::build` wait for it with
     /// `pollster::block_on`.
     pub async fn new(
-        window: Arc<dyn Window>,
+        host: impl Into<SurfaceHost>,
         conf: &Conf,
         filesystem: &Filesystem,
     ) -> GameResult<Self> {
+        let host = host.into();
         let new_instance = |backends| {
             wgpu::Instance::new(wgpu::InstanceDescriptor {
                 backends,
@@ -120,7 +126,7 @@ impl GraphicsContext {
         if conf.backend == Backend::All {
             match Self::new_from_instance(
                 new_instance(wgpu::Backends::PRIMARY),
-                window.clone(),
+                host.clone(),
                 conf,
                 filesystem,
             )
@@ -137,7 +143,7 @@ impl GraphicsContext {
 
                     Self::new_from_instance(
                         new_instance(wgpu::Backends::SECONDARY),
-                        window,
+                        host,
                         conf,
                         filesystem,
                     )
@@ -156,7 +162,7 @@ impl GraphicsContext {
                 Backend::BrowserWebGpu => wgpu::Backends::BROWSER_WEBGPU,
             });
 
-            Self::new_from_instance(instance, window, conf, filesystem).await
+            Self::new_from_instance(instance, host, conf, filesystem).await
         }
     }
 
@@ -267,13 +273,11 @@ impl GraphicsContext {
 
     async fn new_from_instance(
         instance: wgpu::Instance,
-        window: Arc<dyn Window>,
+        host: SurfaceHost,
         conf: &Conf,
         filesystem: &Filesystem,
     ) -> GameResult<Self> {
-        let surface = instance
-            .create_surface(window.clone())
-            .map_err(|_| GameError::GraphicsInitializationError)?;
+        let surface = host.create_wgpu_surface(&instance)?;
 
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -322,12 +326,13 @@ impl GraphicsContext {
 
         let capabilities = surface.get_capabilities(&adapter);
 
-        let size = window.surface_size();
+        let size = host.surface_size();
         let surface_config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: capabilities.formats[0],
-            width: size.width,
-            height: size.height,
+            // wgpu rejects a 0x0 surface; a host app's view often is one before its first layout.
+            width: size.width.max(1),
+            height: size.height.max(1),
             present_mode: if conf.window_setup.vsync {
                 wgpu::PresentMode::AutoVsync
             } else {
@@ -435,7 +440,7 @@ impl GraphicsContext {
             wgpu,
 
             surface,
-            window,
+            host,
             surface_config,
 
             bind_group_cache,
@@ -472,6 +477,7 @@ impl GraphicsContext {
             fs: filesystem.clone(),
 
             bind_group: None,
+            external_resize_pending: false,
         };
 
         this.set_window_mode(&conf.window_mode)?;
@@ -525,7 +531,7 @@ impl GraphicsContext {
 
     /// Returns the size of the window’s underlying drawable in physical pixels as (width, height).
     pub fn drawable_size(&self) -> (f32, f32) {
-        let size = self.window.surface_size();
+        let size = self.host.surface_size();
         (size.width as f32, size.height as f32)
     }
 
@@ -537,47 +543,85 @@ impl GraphicsContext {
         self.set_mode(self.window_mode.dimensions(width, height))
     }
 
-    /// Sets the window title.
+    /// The number of physical pixels per logical point (for example 2 on a Retina display).
+    pub fn scale_factor(&self) -> f64 {
+        self.host.scale_factor()
+    }
+
+    /// Sets the window title. Does nothing when drawing into another app's view
+    /// ([`SurfaceHost::External`]).
     pub fn set_window_title(&self, title: &str) {
-        self.window.set_title(title);
+        if let Some(window) = self.host.window() {
+            window.set_title(title);
+        }
     }
 
-    /// Returns the position of the system window, including the outer frame.
+    /// Returns the position of the system window, including the outer frame. `(0, 0)` when
+    /// drawing into another app's view.
     pub fn window_position(&self) -> GameResult<PhysicalPosition<i32>> {
-        self.window
-            .outer_position()
-            .map_err(|e| GameError::WindowError(e.to_string()))
+        match self.host.window() {
+            Some(window) => window
+                .outer_position()
+                .map_err(|e| GameError::WindowError(e.to_string())),
+            None => Ok(PhysicalPosition::new(0, 0)),
+        }
     }
 
-    /// Sets the window position.
+    /// Sets the window position. Does nothing when drawing into another app's view.
     pub fn set_window_position(&self, position: impl Into<winit::dpi::Position>) -> GameResult {
-        self.window.set_outer_position(position.into());
+        if let Some(window) = self.host.window() {
+            window.set_outer_position(position.into());
+        }
         Ok(())
     }
 
     /// Returns the size of the window in pixels as (width, height),
-    /// including borders, titlebar, etc.
-    /// Returns zeros if the window doesn't exist.
+    /// including borders, titlebar, etc. When drawing into another app's view, this is the
+    /// view's size (the same as [`drawable_size`](Self::drawable_size)).
     pub fn size(&self) -> (f32, f32) {
-        let size = self.window.outer_size();
+        let size = match self.host.window() {
+            Some(window) => window.outer_size(),
+            None => self.host.surface_size(),
+        };
         (size.width as f32, size.height as f32)
     }
 
-    /// Returns an iterator providing all resolutions supported by the current monitor.
+    /// Returns an iterator providing all resolutions supported by the current monitor. Empty
+    /// when drawing into another app's view.
     pub fn supported_resolutions(&self) -> impl Iterator<Item = winit::dpi::PhysicalSize<u32>> {
-        self.window
-            .current_monitor()
+        self.host
+            .window()
+            .and_then(|window| window.current_monitor())
             .into_iter()
             .flat_map(|monitor| monitor.video_modes().map(|vm| vm.size()))
     }
 
-    /// Returns a reference to the Winit window.
+    /// Returns the winit window, or `None` when drawing into another app's view
+    /// ([`SurfaceHost::External`]).
     #[inline]
-    pub fn window(&self) -> &dyn Window {
-        self.window.as_ref()
+    pub fn window(&self) -> Option<&dyn Window> {
+        self.host.window()
     }
 
-    /// Sets the window icon. `None` for path removes the icon.
+    /// Tells the context the host app's view changed size (physical pixels) or scale factor.
+    /// Only for [`SurfaceHost::External`]; a winit window's size comes from winit's events, so
+    /// this does nothing there. Called during a frame, it takes effect at the next
+    /// [`begin_frame`](Self::begin_frame).
+    pub fn resize_external(&mut self, width: u32, height: u32, scale_factor: f64) {
+        if self.host.window().is_some() {
+            return;
+        }
+        self.host
+            .set_external_size(dpi::PhysicalSize::new(width, height), scale_factor);
+        if self.fcx.is_some() {
+            self.external_resize_pending = true;
+        } else {
+            self.on_resize();
+        }
+    }
+
+    /// Sets the window icon. `None` for path removes the icon. When drawing into another app's
+    /// view, the icon is still loaded (so a wrong path is an error everywhere) but not used.
     pub fn set_window_icon<P: AsRef<Path>>(
         &self,
         filesystem: &impl Has<Filesystem>,
@@ -588,12 +632,16 @@ impl GraphicsContext {
             Some(p) => Some(load_icon(p.as_ref(), filesystem)?),
             None => None,
         };
-        self.window.set_window_icon(icon);
+        if let Some(window) = self.host.window() {
+            window.set_window_icon(icon);
+        }
         Ok(())
     }
 
     /// Returns the current window mode: the one from `Conf`, as changed by `set_mode` and the
-    /// other window setters since.
+    /// other window setters since. When drawing into another app's view, these settings are
+    /// stored but never applied (the view's size belongs to that app), so use
+    /// [`drawable_size`](Self::drawable_size) for the real size.
     pub fn window_mode(&self) -> &WindowMode {
         &self.window_mode
     }
@@ -659,6 +707,10 @@ impl GraphicsContext {
             return Err(GameError::RenderError(String::from(
                 "cannot begin a new frame while another frame is still in progress; call end_frame first",
             )));
+        }
+        if self.external_resize_pending {
+            self.external_resize_pending = false;
+            self.on_resize();
         }
 
         let frame = loop {
@@ -765,7 +817,7 @@ impl GraphicsContext {
             std::mem::drop(present_pass);
 
             let _ = self.wgpu.queue.submit([fcx.cmd.finish()]);
-            self.window.pre_present_notify();
+            self.host.pre_present_notify();
             self.wgpu.queue.present(fcx.frame);
 
             Ok(())
@@ -798,11 +850,7 @@ impl GraphicsContext {
         if self.surface.is_some() {
             return Ok(());
         }
-        let surface = self
-            .wgpu
-            .instance
-            .create_surface(self.window.clone())
-            .map_err(|_| GameError::GraphicsInitializationError)?;
+        let surface = self.host.create_wgpu_surface(&self.wgpu.instance)?;
         self.surface = Some(surface);
         self.reconfigure_surface();
         Ok(())
@@ -817,7 +865,7 @@ impl GraphicsContext {
     fn reconfigure_surface(&mut self) {
         let _ = self.wgpu.device.poll(wgpu::PollType::wait_indefinitely());
 
-        let size = self.window.surface_size();
+        let size = self.host.surface_size();
         self.surface_config.width = size.width.max(1);
         self.surface_config.height = size.height.max(1);
         if let Some(surface) = &self.surface {
@@ -841,9 +889,10 @@ impl GraphicsContext {
         self.frame_msaa = Some(frame_msaa);
     }
 
+    /// Applies `mode` to the winit window. Does nothing when drawing into another app's view:
+    /// its size and placement belong to that app.
     pub(crate) fn set_window_mode(&mut self, mode: &WindowMode) -> GameResult {
-        let window = &mut self.window;
-
+        // Checked for every host, so an invalid `Conf` fails the same way in a host app's view.
         // TODO LATER: find out if single-dimension constraints are possible?
         let min_dimensions = if mode.min_width >= 1.0 && mode.min_height >= 1.0 {
             Some(dpi::PhysicalSize {
@@ -856,6 +905,12 @@ impl GraphicsContext {
                 mode.min_width, mode.min_height
             )));
         };
+
+        let SurfaceHost::Winit(window) = &self.host else {
+            return Ok(());
+        };
+        // A clone of the `Arc`, so `self` can be changed below while the window is used.
+        let window = window.clone();
         window.set_min_surface_size(min_dimensions.map(Into::into));
 
         let max_dimensions = if mode.max_width > 0.0 && mode.max_height > 0.0 {
