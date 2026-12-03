@@ -138,8 +138,7 @@ param)` method
 - [*] P2 `draw` for `InstanceArray` (the array's image per instance)
 - [ ] P2 `draw` for `Quad`. Skip for now: an instance array with no image covers solid
       rectangles.
-- [ ] P2 `set_projection` / `mul_projection` / `projection`. Deferred: needs a Mat4 value
-      type (not part of the 3D bindings yet).
+- [*] P2 `set_projection(mat4)` / `mul_projection(mat4)` / `projection()`
 - [*] P2 `set_shader(shader)` / `set_shader_params(params)` / `set_default_shader()`, and the
       text shader variants
 - [*] P2 `draw_instanced_mesh(mesh, instances, param?)`
@@ -152,12 +151,12 @@ param)` method
 - [*] P1 `src` (Rect in UV space; see `image:uv_rect`), `z`
 - [*] P1 `dest_rect`: ggez's meaning (x/y position, w/h _scale_); errors if combined with
   `x`/`y`/`dest`/`scale`
-- [ ] P2 `transform` (matrix). Deferred: needs a Mat4 value type (not part of the 3D bindings yet).
+- [*] P2 `transform` (a Mat4; can't be combined with the positioning fields)
 
 ## 10. Value types (`values/`)
 
 - [*] P0 Value types `ggez.Vec2`, `ggez.Vec3`, `ggez.Rect`, `ggez.Color`, `ggez.Quat`,
-  `ggez.Camera3d`: tables with a read-only, lez-owned metatable (`values/value_types.luau` for
+  `ggez.Mat4`, `ggez.Camera3d`: tables with a read-only, lez-owned metatable (`values/value_types.luau` for
   the methods, `values/value_types.rs` for the Rust side). Bindings accept only values made with
   `new` or `from`; plain tables are an error naming both. Returned values (`scissor_rect`,
   `bounding_box`, ...) get the metatable.
@@ -176,8 +175,13 @@ param)` method
 - [*] P1 `Quat`: `identity`, `from_axis_angle`, `from_euler` (YXZ, like glam), `length`, `dot`,
   `normalized`, `inverse`, `rotate(vec3)`, `slerp`, `*` (combine). Normalized when passed to
   ggez; an all-zero Quat is an error.
+- [*] P1 `Mat4`: 16 numbers, column-major (`matrix[13]` is the x translation); `identity`,
+  `from_translation`, `from_scale`, `from_quat`, `from_scale_rotation_translation`, `look_at`,
+  `look_to`, `perspective`, `orthographic` (right-handed, depth 0..1, checked against glam),
+  `get`/`set(row, column)` (1-based), `transpose`, `inverse` (nil if singular),
+  `transform_point`, `transform_vector`, `project_point`, `*`
 - [*] P1 `Camera3d`: `position` (Vec3), `yaw`, `pitch`, `fovy`, `znear`, `zfar`; `forward`,
-  `right`, `look_at` (changes the camera). No aspect field: `canvas3d:set_camera` takes it
+  `right`, `look_at` (changes the camera), `view_matrix`, `projection_matrix(aspect)`. No aspect field: `canvas3d:set_camera` takes it
   from the canvas.
 - [ ] P2 `Rect`: `overlaps_circle`, `translate`, `move_to`, `scale`, `rotate`. Deferred: add when a
   game needs them (in `value_types.luau`).
@@ -247,7 +251,7 @@ Done 2026-12-03 (`api/graphics/shader.rs`, `values/uniforms.rs`, example
 - [*] `params:set_uniforms(ctx, { name = value })`: partial updates; unknown names and wrong
   types error. Same rule as ggez: set the params on the canvas again afterwards.
 - [*] Canvas3d `set_shader` / `set_shader_params` / `set_default_shader`
-- [ ] P2 `Mat4` uniforms from Lua. Deferred: needs a Mat4 value type.
+- [*] P2 `Mat4` uniforms from Lua
 - [ ] P2 Images visible to the vertex shader (`images_vs_visible`). Deferred: add when needed.
 - [*] GPU validation errors (a schema smaller than the WGSL struct, a missing `fs_main`, a
   shader reading params that weren't set) are Lua errors from `canvas:finish`, not panics.
@@ -310,8 +314,7 @@ Done 2026-12-03 (`api/graphics/shader.rs`, `values/uniforms.rs`, example
 - [*] P2 DrawParam3d `z`: draw order for canvases and ordered arrays
 - [ ] P2 MSAA and screen-image 3D canvases (`from_msaa`, `from_screen_image`). Deferred: the
   window canvas already uses the window's MSAA.
-- [ ] P2 `set_projection` / raw matrices and DrawParam3d `transform`. Deferred: needs a Mat4
-  value type.
+- [*] P2 Canvas3d `set_projection` / `mul_projection` / `projection()`, DrawParam3d `transform`
 - [ ] P2 Custom 3D shaders. Deferred with section 15.
 - [ ] P2 Mesh3d from raw vertices (`Mesh3dBuilder::from_data`). Deferred: designed with the 2D
   `MeshBuilder` (section 12).

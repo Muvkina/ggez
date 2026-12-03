@@ -1,5 +1,5 @@
 -- 3d: a small 3D scene with a fly camera, built-in meshes, a loaded model, tinting, alpha
--- modes and a 2D overlay.
+-- modes, a transform hierarchy built from matrices, and a 2D overlay.
 --
 --   W / S, A / D   move forward / back, left / right
 --   Space / Shift  move up / down
@@ -72,10 +72,18 @@ function draw(ctx: Context)
     -- Opaque things first.
     scene:set_alpha_mode("Opaque")
     scene:draw(ground)
-    scene:draw(crate, {
-        position = ggez.Vec3.new(0, 1, 0),
-        rotation = ggez.Quat.from_euler(elapsed, elapsed * 0.5),
-    })
+    -- The crate's matrix is the parent of a small moon: the moon's own matrix (an orbit around
+    -- the crate) is applied first, then the crate's, so the moon follows the crate's spin.
+    local crate_matrix = ggez.Mat4.from_scale_rotation_translation(
+        ggez.Vec3.new(1, 1, 1),
+        ggez.Quat.from_euler(elapsed, elapsed * 0.5),
+        ggez.Vec3.new(0, 1, 0)
+    )
+    scene:draw(crate, { transform = crate_matrix })
+    local moon_matrix = ggez.Mat4.from_quat(ggez.Quat.from_euler(elapsed * 2, 0))
+        * ggez.Mat4.from_translation(ggez.Vec3.new(1.6, 0, 0))
+        * ggez.Mat4.from_scale(0.3)
+    scene:draw(plain_cube, { transform = crate_matrix * moon_matrix, color = ggez.Color.GREEN })
     scene:draw(plain_cube, { position = ggez.Vec3.new(3, 0.5, -2), color = ggez.Color.CYAN })
     scene:draw(pyramid, { position = ggez.Vec3.new(-2, 1, 3), color = ggez.Color.YELLOW })
     scene:draw(octahedron, {

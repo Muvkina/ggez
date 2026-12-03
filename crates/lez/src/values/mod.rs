@@ -2,7 +2,7 @@
 //!
 //! Nothing here needs a ggez `Context` or a window, so these conversions can be unit-tested
 //! with `value_types::lua_with_value_types()`. The value types (Vec2, Vec3, Rect, Color, Quat,
-//! Camera3d) are tables with a lez-owned metatable (`value_types.rs`); each has exactly that one
+//! Mat4, Camera3d) are tables with a lez-owned metatable (`value_types.rs`); each has exactly that one
 //! Lua form.
 
 #[cfg(feature = "3d")]
@@ -24,7 +24,7 @@ pub use color::{LColor, parse_hex_color};
 pub use draw_param::LDrawParam3d;
 pub use draw_param::{LDrawMode, LDrawParam};
 pub use json::{decode_json, encode_json};
-pub use math::{LQuat, LRect, LVec2, LVec3};
+pub use math::{LMat4, LQuat, LRect, LVec2, LVec3};
 #[cfg(feature = "3d")]
 pub(crate) use names::{alpha_mode, alpha_mode_values};
 pub(crate) use names::{

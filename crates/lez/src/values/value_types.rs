@@ -1,5 +1,6 @@
-//! The value types `ggez.Vec2`, `ggez.Vec3`, `ggez.Rect`, `ggez.Color`, `ggez.Quat` and
-//! `ggez.Camera3d`: tables with a lez-owned metatable that holds their methods and operators.
+//! The value types `ggez.Vec2`, `ggez.Vec3`, `ggez.Rect`, `ggez.Color`, `ggez.Quat`, `ggez.Mat4`
+//! and `ggez.Camera3d`: tables with a lez-owned metatable that holds their methods and operators.
+//! Mat4 keeps its 16 numbers at indexes 1..16 instead of named fields.
 //!
 //! The methods are written in Luau (`value_types.luau`, embedded here) so that scripts calling
 //! them never cross into Rust. Rust keeps the type tables (each is also the metatable of
@@ -38,16 +39,18 @@ pub(crate) enum ValueType {
     Rect,
     Color,
     Quat,
+    Mat4,
     Camera3d,
 }
 
 impl ValueType {
-    const ALL: [ValueType; 6] = [
+    const ALL: [ValueType; 7] = [
         ValueType::Vec2,
         ValueType::Vec3,
         ValueType::Rect,
         ValueType::Color,
         ValueType::Quat,
+        ValueType::Mat4,
         ValueType::Camera3d,
     ];
 
@@ -59,6 +62,7 @@ impl ValueType {
             ValueType::Rect => "Rect",
             ValueType::Color => "Color",
             ValueType::Quat => "Quat",
+            ValueType::Mat4 => "Mat4",
             ValueType::Camera3d => "Camera3d",
         }
     }
@@ -72,6 +76,7 @@ struct ValueTypeTables {
     rect: Table,
     color: Table,
     quat: Table,
+    mat4: Table,
     camera3d: Table,
 }
 
@@ -83,12 +88,14 @@ impl ValueTypeTables {
             ValueType::Rect => &self.rect,
             ValueType::Color => &self.color,
             ValueType::Quat => &self.quat,
+            ValueType::Mat4 => &self.mat4,
             ValueType::Camera3d => &self.camera3d,
         }
     }
 }
 
-/// Adds the value types (`Vec2`, `Vec3`, `Rect`, `Color`, `Quat`, `Camera3d`) to `ggez_table`, and remembers them for the
+/// Adds the value types (`Vec2`, `Vec3`, `Rect`, `Color`, `Quat`, `Mat4`, `Camera3d`) to
+/// `ggez_table`, and remembers them for the
 /// conversions. `Color` also gets `from_hex` and the named colors (`ggez.Color.RED`). All the
 /// tables are made read-only: the sandbox only protects the first level of globals, and a script
 /// changing `ggez.Rect.contains` or `ggez.Color.RED.r` would affect every file in the project.
@@ -109,6 +116,7 @@ pub(crate) fn add_value_types(lua: &Lua, ggez_table: &Table) -> LuaResult<()> {
         rect: type_tables.get(ValueType::Rect.name())?,
         color: type_tables.get(ValueType::Color.name())?,
         quat: type_tables.get(ValueType::Quat.name())?,
+        mat4: type_tables.get(ValueType::Mat4.name())?,
         camera3d: type_tables.get(ValueType::Camera3d.name())?,
     });
 
@@ -187,6 +195,37 @@ pub(crate) fn read_value_field(
             other.type_name()
         ))),
     }
+}
+
+/// Reads the number at `index` (1-based) of a checked array value table (Mat4).
+pub(crate) fn read_value_index(
+    table: &Table,
+    index: usize,
+    value_type: ValueType,
+) -> LuaResult<f32> {
+    match table.raw_get::<Value>(index)? {
+        Value::Number(number) => Ok(number as f32),
+        Value::Integer(integer) => Ok(integer as f32),
+        other => Err(LuaError::runtime(format!(
+            "{} entry {index} must be a number, got {}",
+            value_type.name(),
+            other.type_name()
+        ))),
+    }
+}
+
+/// Creates an array `value_type` value (Mat4) from `values` for returning to scripts.
+pub(crate) fn new_value_array(
+    lua: &Lua,
+    value_type: ValueType,
+    values: &[f32],
+) -> LuaResult<Table> {
+    let table = lua.create_table_with_capacity(values.len(), 0)?;
+    for (position, value) in values.iter().enumerate() {
+        table.raw_set(position + 1, *value)?;
+    }
+    table.set_metatable(Some(type_table(lua, value_type)?))?;
+    Ok(table)
 }
 
 /// Creates a `value_type` value from `fields` (name and number pairs) for returning to scripts.

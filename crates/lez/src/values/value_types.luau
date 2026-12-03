@@ -1,5 +1,6 @@
 --!strict
--- lez's value types: Vec2, Vec3, Rect, Color, Quat and Camera3d, exposed as `ggez.Vec2` and so on.
+-- lez's value types: Vec2, Vec3, Rect, Color, Quat, Mat4 and Camera3d, exposed as `ggez.Vec2` and
+-- so on.
 --
 -- Each type is one table that is both its namespace (`ggez.Vec2.new`) and the metatable of its
 -- values (`__index` points back to it), so `vector:length()` and `ggez.Vec2.length(vector)` are
@@ -8,7 +9,8 @@
 -- also adds `Color.from_hex` and the named colors, then makes every table read-only.
 --
 -- Rect and Color methods mirror ggez's `Rect` and `Color` (`crates/ggez/src/graphics/types.rs`),
--- Quat follows glam's `Quat`, and Camera3d ggez's `Camera3d` (`graphics/camera3d.rs`).
+-- Quat and Mat4 follow glam's `Quat` and `Mat4` (right-handed, depth 0..1), and Camera3d ggez's
+-- `Camera3d` (`graphics/camera3d.rs`).
 -- The scripts' view of these types is declared in `lua-api/lez.d.luau`; keep both in sync.
 
 -- The fields of each type, for annotating the functions below.
@@ -17,6 +19,8 @@ type Vec3Fields = { x: number, y: number, z: number }
 type RectFields = { x: number, y: number, w: number, h: number }
 type ColorFields = { r: number, g: number, b: number, a: number }
 type QuatFields = { x: number, y: number, z: number, w: number }
+-- 16 numbers, column-major: entry (row, column), both 0-based, is at index column * 4 + row + 1.
+type Mat4Fields = { number }
 type Camera3dFields = {
 	position: Vec3Fields,
 	yaw: number,
@@ -535,6 +539,316 @@ function Quat.__tostring(rotation: QuatFields)
 	return `Quat({rotation.x}, {rotation.y}, {rotation.z}, {rotation.w})`
 end
 
+-- Mat4 -------------------------------------------------------------------------------------------
+
+-- A 4x4 matrix as 16 numbers in column-major order (like glam and WGSL): `matrix[13]`,
+-- `matrix[14]`, `matrix[15]` are a transform's translation. `get`/`set` take a row and column
+-- (both 1-based) for readability.
+local Mat4 = {}
+Mat4.__index = Mat4
+
+local function make_mat4(values: { number }): Mat4Fields
+	return setmetatable(values, Mat4) :: any
+end
+
+-- Entry (row, column), both 0-based.
+local function entry(matrix: Mat4Fields, row: number, column: number): number
+	return matrix[column * 4 + row + 1]
+end
+
+-- 16 numbers, column by column.
+function Mat4.new(...: number)
+	local count = select("#", ...)
+	if count ~= 16 then
+		error(`Mat4.new expects 16 numbers (column-major), got {count}`, 2)
+	end
+	local values = {}
+	for index = 1, 16 do
+		values[index] = check_number(select(index, ...), "Mat4", tostring(index))
+	end
+	return make_mat4(values)
+end
+
+-- A list of 16 numbers, column by column.
+function Mat4.from(table: any)
+	check_table(table, "Mat4")
+	local values = {}
+	for index = 1, 16 do
+		values[index] = check_number(table[index], "Mat4", tostring(index))
+	end
+	return make_mat4(values)
+end
+
+function Mat4.identity()
+	return make_mat4({ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 })
+end
+
+function Mat4.from_translation(translation: Vec3Fields)
+	return make_mat4({ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, translation.x, translation.y, translation.z, 1 })
+end
+
+-- `scale` is a Vec3, or a number for the same scale on every axis.
+function Mat4.from_scale(scale: any)
+	local scale_x, scale_y, scale_z
+	if type(scale) == "number" then
+		scale_x, scale_y, scale_z = scale, scale, scale
+	else
+		scale_x, scale_y, scale_z = scale.x, scale.y, scale.z
+	end
+	return make_mat4({ scale_x, 0, 0, 0, 0, scale_y, 0, 0, 0, 0, scale_z, 0, 0, 0, 0, 1 })
+end
+
+-- The rotation `rotation` as a matrix. Normalized first, like Quats passed to ggez; an all-zero
+-- Quat is an error.
+function Mat4.from_quat(rotation: QuatFields)
+	if Quat.length(rotation) == 0 then
+		error("Mat4.from_quat needs a non-zero Quat", 2)
+	end
+	local unit_rotation = Quat.normalized(rotation)
+	local x, y, z = unit_rotation.x, unit_rotation.y, unit_rotation.z
+	local rotation_w = unit_rotation.w
+	local x2, y2, z2 = x + x, y + y, z + z
+	local xx, xy, xz = x * x2, x * y2, x * z2
+	local yy, yz, zz = y * y2, y * z2, z * z2
+	local wx, wy, wz = rotation_w * x2, rotation_w * y2, rotation_w * z2
+	return make_mat4({
+		1 - (yy + zz), xy + wz, xz - wy, 0,
+		xy - wz, 1 - (xx + zz), yz + wx, 0,
+		xz + wy, yz - wx, 1 - (xx + yy), 0,
+		0, 0, 0, 1,
+	})
+end
+
+-- Scale, then rotate, then translate: the usual model matrix.
+function Mat4.from_scale_rotation_translation(scale: Vec3Fields, rotation: QuatFields, translation: Vec3Fields)
+	local rotation_matrix = Mat4.from_quat(rotation)
+	local scales = { scale.x, scale.y, scale.z }
+	local values = {}
+	for column = 0, 2 do
+		for row = 0, 3 do
+			values[column * 4 + row + 1] = entry(rotation_matrix, row, column) * scales[column + 1]
+		end
+	end
+	values[13], values[14], values[15], values[16] = translation.x, translation.y, translation.z, 1
+	return make_mat4(values)
+end
+
+-- A view matrix at `eye` looking at `target`, with `up` (usually Vec3(0, 1, 0)) as up.
+-- Right-handed, like glam's `look_at_rh`.
+function Mat4.look_at(eye: Vec3Fields, target: Vec3Fields, up: Vec3Fields)
+	return Mat4.look_to(eye, Vec3.__sub(target, eye), up)
+end
+
+-- A view matrix at `eye` looking along `direction`. Like glam's `look_to_rh`.
+function Mat4.look_to(eye: Vec3Fields, direction: Vec3Fields, up: Vec3Fields)
+	local forward = Vec3.normalized(direction)
+	local side = Vec3.normalized(Vec3.cross(forward, up))
+	local camera_up = Vec3.cross(side, forward)
+	return make_mat4({
+		side.x, camera_up.x, -forward.x, 0,
+		side.y, camera_up.y, -forward.y, 0,
+		side.z, camera_up.z, -forward.z, 0,
+		-Vec3.dot(eye, side), -Vec3.dot(eye, camera_up), Vec3.dot(eye, forward), 1,
+	})
+end
+
+-- A perspective projection: vertical field of view `fovy` in radians, `aspect` = width /
+-- height, depth 0..1 between `znear` and `zfar`. Like glam's `perspective_rh` (and ggez's
+-- 3D camera).
+function Mat4.perspective(fovy: number, aspect: number, znear: number, zfar: number)
+	local height_scale = 1 / math.tan(fovy / 2)
+	local width_scale = height_scale / aspect
+	local depth_scale = zfar / (znear - zfar)
+	return make_mat4({
+		width_scale, 0, 0, 0,
+		0, height_scale, 0, 0,
+		0, 0, depth_scale, -1,
+		0, 0, depth_scale * znear, 0,
+	})
+end
+
+-- An orthographic projection of the box `left`..`right`, `bottom`..`top`, `znear`..`zfar`.
+-- Like glam's `orthographic_rh` (depth 0..1).
+function Mat4.orthographic(left: number, right: number, bottom: number, top: number, znear: number, zfar: number)
+	local width_reciprocal = 1 / (right - left)
+	local height_reciprocal = 1 / (top - bottom)
+	local depth_reciprocal = 1 / (znear - zfar)
+	return make_mat4({
+		2 * width_reciprocal, 0, 0, 0,
+		0, 2 * height_reciprocal, 0, 0,
+		0, 0, depth_reciprocal, 0,
+		-(left + right) * width_reciprocal, -(top + bottom) * height_reciprocal, depth_reciprocal * znear, 1,
+	})
+end
+
+-- Errors unless `row` and `column` are whole numbers 1..4 (level 3: check, then get/set).
+local function check_row_and_column(row: any, column: any)
+	for _, index in { row, column } do
+		if type(index) ~= "number" or index < 1 or index > 4 or index % 1 ~= 0 then
+			error(`Mat4 rows and columns are 1 to 4, got {row}, {column}`, 3)
+		end
+	end
+end
+
+-- Entry at `row`, `column` (both 1-based).
+function Mat4.get(matrix: Mat4Fields, row: number, column: number)
+	check_row_and_column(row, column)
+	return entry(matrix, row - 1, column - 1)
+end
+
+-- Sets the entry at `row`, `column` (both 1-based), changing this matrix.
+function Mat4.set(matrix: Mat4Fields, row: number, column: number, value: number)
+	check_row_and_column(row, column)
+	matrix[(column - 1) * 4 + row] = check_number(value, "Mat4", "value")
+end
+
+function Mat4.transpose(matrix: Mat4Fields)
+	local values = {}
+	for column = 0, 3 do
+		for row = 0, 3 do
+			values[column * 4 + row + 1] = entry(matrix, column, row)
+		end
+	end
+	return make_mat4(values)
+end
+
+-- The inverse, or nil if the matrix can't be inverted (its determinant is 0).
+function Mat4.inverse(matrix: Mat4Fields): Mat4Fields?
+	-- Cofactor expansion over 2x2 sub-determinants, as in glam's `Mat4::inverse`.
+	local coefficient_00 = matrix[11] * matrix[16] - matrix[15] * matrix[12]
+	local coefficient_02 = matrix[7] * matrix[16] - matrix[15] * matrix[8]
+	local coefficient_03 = matrix[7] * matrix[12] - matrix[11] * matrix[8]
+	local coefficient_04 = matrix[10] * matrix[16] - matrix[14] * matrix[12]
+	local coefficient_06 = matrix[6] * matrix[16] - matrix[14] * matrix[8]
+	local coefficient_07 = matrix[6] * matrix[12] - matrix[10] * matrix[8]
+	local coefficient_08 = matrix[10] * matrix[15] - matrix[14] * matrix[11]
+	local coefficient_10 = matrix[6] * matrix[15] - matrix[14] * matrix[7]
+	local coefficient_11 = matrix[6] * matrix[11] - matrix[10] * matrix[7]
+	local coefficient_12 = matrix[9] * matrix[16] - matrix[13] * matrix[12]
+	local coefficient_14 = matrix[5] * matrix[16] - matrix[13] * matrix[8]
+	local coefficient_15 = matrix[5] * matrix[12] - matrix[9] * matrix[8]
+	local coefficient_16 = matrix[9] * matrix[15] - matrix[13] * matrix[11]
+	local coefficient_18 = matrix[5] * matrix[15] - matrix[13] * matrix[7]
+	local coefficient_19 = matrix[5] * matrix[11] - matrix[9] * matrix[7]
+	local coefficient_20 = matrix[9] * matrix[14] - matrix[13] * matrix[10]
+	local coefficient_22 = matrix[5] * matrix[14] - matrix[13] * matrix[6]
+	local coefficient_23 = matrix[5] * matrix[10] - matrix[9] * matrix[6]
+
+	local factor_0 = { coefficient_00, coefficient_00, coefficient_02, coefficient_03 }
+	local factor_1 = { coefficient_04, coefficient_04, coefficient_06, coefficient_07 }
+	local factor_2 = { coefficient_08, coefficient_08, coefficient_10, coefficient_11 }
+	local factor_3 = { coefficient_12, coefficient_12, coefficient_14, coefficient_15 }
+	local factor_4 = { coefficient_16, coefficient_16, coefficient_18, coefficient_19 }
+	local factor_5 = { coefficient_20, coefficient_20, coefficient_22, coefficient_23 }
+
+	local vector_0 = { matrix[5], matrix[1], matrix[1], matrix[1] }
+	local vector_1 = { matrix[6], matrix[2], matrix[2], matrix[2] }
+	local vector_2 = { matrix[7], matrix[3], matrix[3], matrix[3] }
+	local vector_3 = { matrix[8], matrix[4], matrix[4], matrix[4] }
+
+	local columns = { {}, {}, {}, {} }
+	for component = 1, 4 do
+		columns[1][component] = vector_1[component] * factor_0[component]
+			- vector_2[component] * factor_1[component]
+			+ vector_3[component] * factor_2[component]
+		columns[2][component] = vector_0[component] * factor_0[component]
+			- vector_2[component] * factor_3[component]
+			+ vector_3[component] * factor_4[component]
+		columns[3][component] = vector_0[component] * factor_1[component]
+			- vector_1[component] * factor_3[component]
+			+ vector_3[component] * factor_5[component]
+		columns[4][component] = vector_0[component] * factor_2[component]
+			- vector_1[component] * factor_4[component]
+			+ vector_2[component] * factor_5[component]
+	end
+	local sign_a = { 1, -1, 1, -1 }
+	local sign_b = { -1, 1, -1, 1 }
+	local inverse_columns = {}
+	for column = 1, 4 do
+		local signs = if column % 2 == 1 then sign_a else sign_b
+		inverse_columns[column] = {}
+		for component = 1, 4 do
+			inverse_columns[column][component] = columns[column][component] * signs[component]
+		end
+	end
+	-- Row 0 of the inverse, dotted with column 0 of the matrix, is the determinant.
+	local determinant = matrix[1] * inverse_columns[1][1]
+		+ matrix[2] * inverse_columns[2][1]
+		+ matrix[3] * inverse_columns[3][1]
+		+ matrix[4] * inverse_columns[4][1]
+	if determinant == 0 then
+		return nil
+	end
+	local reciprocal = 1 / determinant
+	local values = {}
+	for column = 1, 4 do
+		for component = 1, 4 do
+			values[(column - 1) * 4 + component] = inverse_columns[column][component] * reciprocal
+		end
+	end
+	return make_mat4(values)
+end
+
+-- `point` transformed, translation included (for affine matrices; see `project_point`).
+function Mat4.transform_point(matrix: Mat4Fields, point: Vec3Fields)
+	return make_vec3(
+		matrix[1] * point.x + matrix[5] * point.y + matrix[9] * point.z + matrix[13],
+		matrix[2] * point.x + matrix[6] * point.y + matrix[10] * point.z + matrix[14],
+		matrix[3] * point.x + matrix[7] * point.y + matrix[11] * point.z + matrix[15]
+	)
+end
+
+-- `vector` transformed without translation (directions, normals of uniform scales).
+function Mat4.transform_vector(matrix: Mat4Fields, vector: Vec3Fields)
+	return make_vec3(
+		matrix[1] * vector.x + matrix[5] * vector.y + matrix[9] * vector.z,
+		matrix[2] * vector.x + matrix[6] * vector.y + matrix[10] * vector.z,
+		matrix[3] * vector.x + matrix[7] * vector.y + matrix[11] * vector.z
+	)
+end
+
+-- `point` transformed and divided by w: for projection matrices.
+function Mat4.project_point(matrix: Mat4Fields, point: Vec3Fields)
+	local transformed = Mat4.transform_point(matrix, point)
+	local homogeneous_w = matrix[4] * point.x + matrix[8] * point.y + matrix[12] * point.z + matrix[16]
+	return make_vec3(transformed.x / homogeneous_w, transformed.y / homogeneous_w, transformed.z / homogeneous_w)
+end
+
+-- `first * second` applies `second` first, then `first`, like glam. Both must be Mat4s.
+function Mat4.__mul(first: Mat4Fields, second: Mat4Fields)
+	if getmetatable(first :: any) ~= Mat4 or getmetatable(second :: any) ~= Mat4 then
+		error("Mat4 * expects two Mat4s; use matrix:transform_point(vector) for vectors", 2)
+	end
+	local values = {}
+	for column = 0, 3 do
+		for row = 0, 3 do
+			local sum = 0
+			for index = 0, 3 do
+				sum += entry(first, row, index) * entry(second, index, column)
+			end
+			values[column * 4 + row + 1] = sum
+		end
+	end
+	return make_mat4(values)
+end
+
+function Mat4.__eq(left: Mat4Fields, right: Mat4Fields)
+	for index = 1, 16 do
+		if left[index] ~= right[index] then
+			return false
+		end
+	end
+	return true
+end
+
+function Mat4.__tostring(matrix: Mat4Fields)
+	local rows = {}
+	for row = 0, 3 do
+		rows[row + 1] = `({entry(matrix, row, 0)}, {entry(matrix, row, 1)}, {entry(matrix, row, 2)}, {entry(matrix, row, 3)})`
+	end
+	return `Mat4({table.concat(rows, ", ")})`
+end
+
 -- Camera3d ---------------------------------------------------------------------------------------
 
 -- A 3D camera: where it is, where it looks, and its perspective. `canvas3d:set_camera` takes the
@@ -643,6 +957,16 @@ function Camera3d.look_at(camera: Camera3dFields, target: Vec3Fields)
 	camera.yaw = math.atan2(direction.z, direction.x)
 end
 
+-- The view matrix (world to camera space), as ggez's camera computes it.
+function Camera3d.view_matrix(camera: Camera3dFields)
+	return Mat4.look_to(camera.position, Camera3d.forward(camera), make_vec3(0, 1, 0))
+end
+
+-- The projection matrix for a target `aspect` (width / height) wide.
+function Camera3d.projection_matrix(camera: Camera3dFields, aspect: number)
+	return Mat4.perspective(camera.fovy, aspect, camera.znear, camera.zfar)
+end
+
 function Camera3d.__tostring(camera: Camera3dFields)
 	local position = camera.position
 	return `Camera3d(position = ({position.x}, {position.y}, {position.z}), yaw = {camera.yaw}, pitch = {camera.pitch})`
@@ -654,5 +978,6 @@ return {
 	Rect = Rect,
 	Color = Color,
 	Quat = Quat,
+	Mat4 = Mat4,
 	Camera3d = Camera3d,
 }

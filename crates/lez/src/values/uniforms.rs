@@ -5,7 +5,7 @@ use ggez::glam::Vec4;
 use ggez::graphics::{UniformField, UniformLayout, UniformType, UniformValue};
 use mlua::{Error as LuaError, FromLua, Lua, Result as LuaResult, Value};
 
-use super::{LColor, LVec2, LVec3, conversion_error, uniform_type};
+use super::{LColor, LMat4, LVec2, LVec3, conversion_error, uniform_type};
 use crate::error::GameResultExt;
 
 /// A `UniformLayout` from a schema: a list of `{ name, type_name }` pairs in the same order as
@@ -49,8 +49,8 @@ impl FromLua for LUniformLayout {
 }
 
 /// The ggez value for `value` set on `field`: a number for `F32`, a whole number for `I32` and
-/// `U32` (in range), a Vec2 or Vec3, and a Color for `Vec4` (its components as they are).
-/// `Mat4` fields can't be set from Lua yet: there's no matrix value type.
+/// `U32` (in range), a Vec2 or Vec3, a Color for `Vec4` (its components as they are), and a
+/// Mat4.
 pub fn uniform_value(lua: &Lua, value: Value, field: &UniformField) -> LuaResult<UniformValue> {
     let wrong_type = |expected: &str, value: &Value| {
         LuaError::runtime(format!(
@@ -101,12 +101,11 @@ pub fn uniform_value(lua: &Lua, value: Value, field: &UniformField) -> LuaResult
                 .0;
             UniformValue::Vec4(Vec4::new(color.r, color.g, color.b, color.a))
         }
-        UniformType::Mat4 => {
-            return Err(LuaError::runtime(format!(
-                "uniform '{}' is a mat4x4<f32>, which can't be set from Lua yet",
-                field.name()
-            )));
-        }
+        UniformType::Mat4 => UniformValue::Mat4(
+            LMat4::from_lua(value.clone(), lua)
+                .map_err(|_| wrong_type("a ggez.Mat4", &value))?
+                .0,
+        ),
     })
 }
 
@@ -159,7 +158,7 @@ mod tests {
         let lua = lua_with_value_types();
         let layout = layout_from(
             &lua,
-            r#"return { { "time", "F32" }, { "count", "U32" }, { "tint", "Vec4" } }"#,
+            r#"return { { "time", "F32" }, { "count", "U32" }, { "tint", "Vec4" }, { "transform", "Mat4" } }"#,
         )
         .unwrap();
         let field = |name| layout.field(name).unwrap();
@@ -176,6 +175,15 @@ mod tests {
         assert_eq!(
             uniform_value(&lua, value("return ggez.Color.RED"), field("tint")).unwrap(),
             UniformValue::Vec4(Vec4::new(1.0, 0.0, 0.0, 1.0))
+        );
+        assert_eq!(
+            uniform_value(
+                &lua,
+                value("return ggez.Mat4.from_scale(2)"),
+                field("transform")
+            )
+            .unwrap(),
+            UniformValue::Mat4(ggez::glam::Mat4::from_scale(ggez::glam::Vec3::splat(2.0)))
         );
         for (script, name) in [
             ("return -1", "count"),

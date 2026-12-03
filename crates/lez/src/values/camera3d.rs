@@ -85,6 +85,32 @@ mod tests {
     }
 
     #[test]
+    fn camera_matrices_match_ggez() {
+        let lua = lua_with_value_types();
+        let script = "local camera = ggez.Camera3d.new(ggez.Vec3.new(1, 2, 3), 0.5, -0.25) \
+                      camera.fovy = 1.1 return camera";
+        let ggez_matrix = ggez::glam::Mat4::from(
+            lua.load(script)
+                .eval::<LCamera3d>()
+                .unwrap()
+                .to_camera(200, 100)
+                .to_matrix(),
+        );
+        let lua_matrix = lua
+            .load(format!(
+                "local camera = (function() {script} end)() \
+                 return camera:projection_matrix(2) * camera:view_matrix()"
+            ))
+            .eval::<crate::values::LMat4>()
+            .unwrap()
+            .0;
+        assert!(
+            lua_matrix.abs_diff_eq(ggez_matrix, 1e-5),
+            "{lua_matrix} vs {ggez_matrix}"
+        );
+    }
+
+    #[test]
     fn look_at_and_forward_agree() {
         let lua = lua_with_value_types();
         let (forward_x, forward_y, forward_z): (f32, f32, f32) = lua

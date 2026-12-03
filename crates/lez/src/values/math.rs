@@ -1,11 +1,15 @@
-//! Vectors, rotations and rectangles: the `ggez.Vec2`, `ggez.Vec3`, `ggez.Quat` and `ggez.Rect`
-//! values from `value_types.rs`. Arguments must be values of the right type, not plain tables.
+//! Vectors, rotations, matrices and rectangles: the `ggez.Vec2`, `ggez.Vec3`, `ggez.Quat`,
+//! `ggez.Mat4` and `ggez.Rect` values from `value_types.rs`. Arguments must be values of the
+//! right type, not plain tables.
 
-use ggez::glam::{Quat, Vec2, Vec3};
+use ggez::glam::{Mat4, Quat, Vec2, Vec3};
 use ggez::graphics::Rect;
 use mlua::{FromLua, IntoLua, Lua, Result as LuaResult, Value};
 
-use super::value_types::{ValueType, checked_value_table, new_value_table, read_value_field};
+use super::value_types::{
+    ValueType, checked_value_table, new_value_array, new_value_table, read_value_field,
+    read_value_index,
+};
 
 /// A `Vec2` from a `ggez.Vec2` value. There's no `IntoLua`: bindings return two numbers
 /// (`local x, y = ...`) instead of a table.
@@ -63,6 +67,26 @@ impl FromLua for LQuat {
             )));
         }
         Ok(LQuat(rotation.normalize()))
+    }
+}
+
+/// A 4x4 matrix as a `ggez.Mat4` value: 16 numbers, column-major like glam.
+pub struct LMat4(pub Mat4);
+
+impl FromLua for LMat4 {
+    fn from_lua(value: Value, lua: &Lua) -> LuaResult<Self> {
+        let table = checked_value_table(value, lua, ValueType::Mat4)?;
+        let mut values = [0.0; 16];
+        for (position, slot) in values.iter_mut().enumerate() {
+            *slot = read_value_index(&table, position + 1, ValueType::Mat4)?;
+        }
+        Ok(LMat4(Mat4::from_cols_array(&values)))
+    }
+}
+
+impl IntoLua for LMat4 {
+    fn into_lua(self, lua: &Lua) -> LuaResult<Value> {
+        new_value_array(lua, ValueType::Mat4, &self.0.to_cols_array()).map(Value::Table)
     }
 }
 
@@ -154,6 +178,150 @@ mod tests {
             .unwrap()
             .0;
         assert!(undone.abs_diff_eq(Quat::IDENTITY, 1e-5));
+    }
+
+    /// Evaluates `script` (which returns a `ggez.Mat4`) and compares it with `expected`.
+    fn assert_mat4(lua: &Lua, script: &str, expected: Mat4) {
+        let matrix = lua.load(script).eval::<LMat4>().unwrap().0;
+        assert!(
+            matrix.abs_diff_eq(expected, 1e-4),
+            "{script}\n got {matrix}\n expected {expected}"
+        );
+    }
+
+    #[test]
+    fn mat4_math_matches_glam() {
+        let lua = lua_with_value_types();
+        let rotation = Quat::from_euler(ggez::glam::EulerRot::YXZ, 0.3, -0.7, 1.1);
+        let rotation_script = "ggez.Quat.from_euler(0.3, -0.7, 1.1)";
+        let translation = Vec3::new(1.0, -2.0, 3.5);
+        let scale = Vec3::new(2.0, 0.5, 1.5);
+
+        assert_mat4(&lua, "return ggez.Mat4.identity()", Mat4::IDENTITY);
+        assert_mat4(
+            &lua,
+            &format!("return ggez.Mat4.from_quat({rotation_script})"),
+            Mat4::from_quat(rotation),
+        );
+        let model = Mat4::from_scale_rotation_translation(scale, rotation, translation);
+        let model_script = format!(
+            "ggez.Mat4.from_scale_rotation_translation(ggez.Vec3.new(2, 0.5, 1.5), {rotation_script}, ggez.Vec3.new(1, -2, 3.5))"
+        );
+        assert_mat4(&lua, &format!("return {model_script}"), model);
+        assert_mat4(
+            &lua,
+            "return ggez.Mat4.from_translation(ggez.Vec3.new(1, -2, 3.5)) * ggez.Mat4.from_scale(2)",
+            Mat4::from_translation(translation) * Mat4::from_scale(Vec3::splat(2.0)),
+        );
+        assert_mat4(
+            &lua,
+            &format!("return ({model_script}):inverse()"),
+            model.inverse(),
+        );
+        assert_mat4(
+            &lua,
+            "return ggez.Mat4.look_at(ggez.Vec3.new(1, 2, 3), ggez.Vec3.new(0, 0, 0), ggez.Vec3.new(0, 1, 0))",
+            ggez::glam::camera::rh::view::look_at_mat4(
+                Vec3::new(1.0, 2.0, 3.0),
+                Vec3::ZERO,
+                Vec3::Y,
+            ),
+        );
+        assert_mat4(
+            &lua,
+            "return ggez.Mat4.perspective(1.2, 1.5, 0.1, 100)",
+            ggez::glam::camera::rh::proj::directx::perspective(1.2, 1.5, 0.1, 100.0),
+        );
+        assert_mat4(
+            &lua,
+            "return ggez.Mat4.orthographic(-2, 3, -1, 4, 0.5, 20)",
+            ggez::glam::camera::rh::proj::directx::orthographic(-2.0, 3.0, -1.0, 4.0, 0.5, 20.0),
+        );
+        assert_mat4(
+            &lua,
+            &format!("return ({model_script}):transpose()"),
+            model.transpose(),
+        );
+
+        let (x, y, z): (f32, f32, f32) = lua
+            .load(format!(
+                "local point = ({model_script}):transform_point(ggez.Vec3.new(1, 2, 3)) return point.x, point.y, point.z"
+            ))
+            .eval()
+            .unwrap();
+        assert!(
+            Vec3::new(x, y, z).abs_diff_eq(model.transform_point3(Vec3::new(1.0, 2.0, 3.0)), 1e-4)
+        );
+        let projection = ggez::glam::camera::rh::proj::directx::perspective(1.2, 1.5, 0.1, 100.0);
+        let (x, y, z): (f32, f32, f32) = lua
+            .load(
+                "local point = ggez.Mat4.perspective(1.2, 1.5, 0.1, 100):project_point(ggez.Vec3.new(1, 2, -5)) return point.x, point.y, point.z",
+            )
+            .eval()
+            .unwrap();
+        assert!(
+            Vec3::new(x, y, z)
+                .abs_diff_eq(projection.project_point3(Vec3::new(1.0, 2.0, -5.0)), 1e-4)
+        );
+    }
+
+    #[test]
+    fn mat4_entries_and_errors() {
+        let lua = lua_with_value_types();
+        let (translation_x, entry): (f32, f32) = lua
+            .load(
+                "local matrix = ggez.Mat4.from_translation(ggez.Vec3.new(7, 8, 9)) \
+                 matrix:set(2, 1, 5) return matrix[13], matrix:get(2, 1)",
+            )
+            .eval()
+            .unwrap();
+        assert_eq!((translation_x, entry), (7.0, 5.0));
+        // Quats are normalized like the Rust path does; zero is an error.
+        assert_mat4(
+            &lua,
+            "return ggez.Mat4.from_quat(ggez.Quat.new(0, 0, 0, 2))",
+            Mat4::IDENTITY,
+        );
+        for (script, expected) in [
+            (
+                "return ggez.Mat4.from_quat(ggez.Quat.new(0, 0, 0, 0))",
+                "non-zero Quat",
+            ),
+            (
+                "return ggez.Mat4.identity():get(5, 1)",
+                "rows and columns are 1 to 4",
+            ),
+            (
+                "ggez.Mat4.identity():set(1, 0, 3)",
+                "rows and columns are 1 to 4",
+            ),
+            (
+                "return ggez.Mat4.identity() * ggez.Vec3.new(1, 2, 3)",
+                "transform_point",
+            ),
+        ] {
+            let error = lua.load(script).exec().unwrap_err();
+            assert!(error.to_string().contains(expected), "{script}: {error}");
+        }
+        let singular: Value = lua
+            .load("return ggez.Mat4.from_scale(0):inverse()")
+            .eval()
+            .unwrap();
+        assert!(singular.is_nil());
+        let error = lua
+            .load("return ggez.Mat4.new(1, 2, 3)")
+            .exec()
+            .unwrap_err();
+        assert!(error.to_string().contains("expects 16 numbers"), "{error}");
+        // Round trip through Rust keeps the methods.
+        let matrix_value = LMat4(Mat4::from_translation(Vec3::new(1.0, 2.0, 3.0)))
+            .into_lua(&lua)
+            .unwrap();
+        let entry: f32 = lua
+            .load("local matrix = ... return matrix:get(3, 4)")
+            .call(matrix_value)
+            .unwrap();
+        assert_eq!(entry, 3.0);
     }
 
     #[test]

@@ -58,7 +58,7 @@
 -- Value types
 --------------------------------------------------------------------------------
 
--- Vec2, Vec3, Rect, Color, Quat and Camera3d are tables with methods, made with their
+-- Vec2, Vec3, Rect, Color, Quat, Mat4 and Camera3d are tables with methods, made with their
 -- constructors: `ggez.Vec2.new(x, y)`, `ggez.Rect.new(x, y, w, h)`, `ggez.Color.new(r, g, b, a?)`.
 -- The API only accepts values made that way, so a plain `{ x = 1, y = 2 }` is an error
 -- (also here, at type-check time). Convert plain tables, e.g. from `ggez.json_decode`, with
@@ -160,6 +160,28 @@ declare extern type Quat with
     function __eq(self, other: Quat): boolean
 end
 
+-- A 4x4 matrix: 16 numbers, column-major (like glam and WGSL), so matrix[13], matrix[14] and
+-- matrix[15] are a transform's translation. Right-handed, depth 0..1 (WebGPU's).
+declare extern type Mat4 with
+    [number]: number
+    -- Entry at row, column (both 1-based).
+    function get(self, row: number, column: number): number
+    -- Sets the entry at row, column (both 1-based), changing this matrix.
+    function set(self, row: number, column: number, value: number): ()
+    function transpose(self): Mat4
+    -- nil if the matrix can't be inverted.
+    function inverse(self): Mat4?
+    -- point transformed, translation included.
+    function transform_point(self, point: Vec3): Vec3
+    -- vector transformed without translation.
+    function transform_vector(self, vector: Vec3): Vec3
+    -- point transformed and divided by w, for projection matrices.
+    function project_point(self, point: Vec3): Vec3
+    -- `first * second` applies second first, then first.
+    function __mul(self, other: Mat4): Mat4
+    function __eq(self, other: Mat4): boolean
+end
+
 -- A 3D camera for canvas3d:set_camera, which takes the aspect ratio from the canvas.
 -- yaw turns around Y (0 looks along +X, pi/2 along +Z); pitch turns up (positive) or down.
 declare extern type Camera3d with
@@ -178,6 +200,10 @@ declare extern type Camera3d with
     function right(self): Vec3
     -- Turns this camera (changing its yaw and pitch) to look at target.
     function look_at(self, target: Vec3): ()
+    -- World to camera space, as canvas3d:set_camera uses it.
+    function view_matrix(self): Mat4
+    -- The perspective for a target aspect (width / height) wide.
+    function projection_matrix(self, aspect: number): Mat4
 end
 
 -- "fill", "line" (1px stroke), or a number for a stroke of that width.
@@ -199,6 +225,9 @@ export type DrawParam = {
     -- Source rectangle in UV space (0..1). See Image:uv_rect.
     src: Rect?,
     z: number?,
+    -- A whole transform matrix instead of x, y, dest, rotation, scale, offset and dest_rect;
+    -- combining it with them is an error.
+    transform: Mat4?,
     -- ggez shorthand for position AND scale: x/y are the position, w/h are scale factors
     -- (not pixels). Can't be combined with x/y, dest or scale.
     dest_rect: Rect?,
@@ -218,6 +247,10 @@ export type DrawParam3d = {
     color: Color?,
     -- Draw order: canvases and ordered instance arrays draw lower z first.
     z: number?,
+    -- The whole model matrix instead of position, rotation, scale, pivot and offset; combining
+    -- it with them is an error. Unlike those fields it rotates and scales around the mesh's
+    -- origin, not its center.
+    transform: Mat4?,
 }
 
 -- WGSL sources for ctx.graphics:new_shader: a project path or code per stage (not both). A
@@ -231,7 +264,7 @@ export type ShaderSources = {
 
 -- Uniform types in a shader params schema, with the WGSL type each one matches:
 -- F32 f32, I32 i32, U32 u32, Vec2 vec2<f32>, Vec3 vec3<f32>, Vec4 vec4<f32>,
--- Mat4 mat4x4<f32> (can't be set from Lua yet).
+-- Mat4 mat4x4<f32>.
 export type UniformTypeName = "F32" | "I32" | "U32" | "Vec2" | "Vec3" | "Vec4" | "Mat4"
 
 -- Images and samplers for shader params, bound after the uniforms in order.
@@ -685,6 +718,32 @@ declare ggez: {
         rotate: (rotation: Quat, vector: Vec3) -> Vec3,
         slerp: (rotation: Quat, other: Quat, amount: number) -> Quat,
     },
+    Mat4: {
+        -- 16 numbers, column by column.
+        new: (...number) -> Mat4,
+        -- A list of 16 numbers, column by column.
+        from: (table: { number }) -> Mat4,
+        identity: () -> Mat4,
+        from_translation: (translation: Vec3) -> Mat4,
+        -- A Vec3, or a number for every axis.
+        from_scale: (scale: number | Vec3) -> Mat4,
+        from_quat: (rotation: Quat) -> Mat4,
+        -- Scale, then rotate, then translate: a model matrix.
+        from_scale_rotation_translation: (scale: Vec3, rotation: Quat, translation: Vec3) -> Mat4,
+        -- View matrices; up is usually ggez.Vec3.new(0, 1, 0).
+        look_at: (eye: Vec3, target: Vec3, up: Vec3) -> Mat4,
+        look_to: (eye: Vec3, direction: Vec3, up: Vec3) -> Mat4,
+        -- fovy in radians, aspect = width / height.
+        perspective: (fovy: number, aspect: number, znear: number, zfar: number) -> Mat4,
+        orthographic: (left: number, right: number, bottom: number, top: number, znear: number, zfar: number) -> Mat4,
+        get: (matrix: Mat4, row: number, column: number) -> number,
+        set: (matrix: Mat4, row: number, column: number, value: number) -> (),
+        transpose: (matrix: Mat4) -> Mat4,
+        inverse: (matrix: Mat4) -> Mat4?,
+        transform_point: (matrix: Mat4, point: Vec3) -> Vec3,
+        transform_vector: (matrix: Mat4, vector: Vec3) -> Vec3,
+        project_point: (matrix: Mat4, point: Vec3) -> Vec3,
+    },
     Camera3d: {
         -- At position (default the origin), turned yaw and pitch (default 0) radians, with the
         -- default fovy, znear and zfar.
@@ -701,6 +760,8 @@ declare ggez: {
         forward: (camera: Camera3d) -> Vec3,
         right: (camera: Camera3d) -> Vec3,
         look_at: (camera: Camera3d, target: Vec3) -> (),
+        view_matrix: (camera: Camera3d) -> Mat4,
+        projection_matrix: (camera: Camera3d, aspect: number) -> Mat4,
     },
     -- Table, string, number, boolean or nil -> JSON text (keys sorted). Lists (keys 1..n)
     -- become arrays, with holes as null. Other tables need string keys: JSON has no number
@@ -782,7 +843,7 @@ end
 -- binding 0 is the uniform struct, then each image, then each sampler.
 declare extern type ShaderParams with
     -- Sets the named uniforms (the rest keep their values) and uploads them. Values: a number
-    -- for F32, a whole number for I32/U32, Vec2, Vec3, and a Color for Vec4 (as is). Errors on
+    -- for F32, a whole number for I32/U32, Vec2, Vec3, a Color for Vec4 (as is), and a Mat4. Errors on
     -- an unknown name or a wrong type. Call canvas:set_shader_params(params) again afterwards:
     -- a canvas keeps the values from when params were set.
     function set_uniforms(self, ctx: Context, values: { [string]: any }): ()
@@ -1110,6 +1171,13 @@ declare extern type Canvas with
     function set_screen_coordinates(self, rect: Rect): ()
     -- nil unless set_screen_coordinates was used.
     function screen_coordinates(self): Rect?
+    -- The raw projection matrix; replaces set_screen_coordinates (which then returns nil).
+    function set_projection(self, projection: Mat4): ()
+    -- Sets the projection to transform * projection: transform applies after the projection,
+    -- in clip space (-1 to 1 across the canvas). For a camera in world units, use
+    -- canvas:set_projection(canvas:projection() * view) instead.
+    function mul_projection(self, transform: Mat4): ()
+    function projection(self): Mat4
 end
 
 -- Anything canvas3d:draw accepts: a 3D mesh or model, or any table with a
@@ -1131,6 +1199,11 @@ declare extern type Canvas3d with
     function set_alpha_mode(self, mode: AlphaModeName, setting: (number | BlendModeName)?): ()
     -- The mode and its setting (the cutoff, the blend mode name, or nil for "Opaque").
     function alpha_mode(self): (AlphaModeName, (number | BlendModeName | "Custom")?)
+    -- The raw view-projection matrix instead of set_camera (whichever is set last wins).
+    function set_projection(self, projection: Mat4): ()
+    -- transform * projection, in clip space like Canvas's.
+    function mul_projection(self, transform: Mat4): ()
+    function projection(self): Mat4
     -- Like Canvas's; a 3D shader reads 3D vertices and the 3D uniforms.
     function set_shader(self, shader: Shader): ()
     function set_shader_params(self, params: ShaderParams): ()

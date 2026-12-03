@@ -13,7 +13,7 @@ use super::{
 };
 use crate::api::context::ContextHandle;
 use crate::error::GameResultExt;
-use crate::values::{LColor, LDrawParam, LRect, blend_mode, blend_mode_name, sampler};
+use crate::values::{LColor, LDrawParam, LMat4, LRect, blend_mode, blend_mode_name, sampler};
 #[cfg(feature = "3d")]
 use {
     crate::values::{LCamera3d, alpha_mode, alpha_mode_values},
@@ -157,6 +157,22 @@ impl UserData for LCanvas {
             Ok(this.canvas_mut()?.screen_coordinates().map(LRect))
         });
 
+        // The raw projection: overrides `set_screen_coordinates` (which then returns nil).
+        methods.add_method_mut("set_projection", |_lua, this, projection: LMat4| {
+            this.canvas_mut()?.set_projection(projection.0);
+            Ok(())
+        });
+        // `transform * projection`, like ggez: `transform` applies after the projection, in
+        // clip space (-1 to 1 across the canvas). For a camera in world units, use
+        // `set_projection(projection() * view)` instead.
+        methods.add_method_mut("mul_projection", |_lua, this, transform: LMat4| {
+            this.canvas_mut()?.mul_projection(transform.0);
+            Ok(())
+        });
+        methods.add_method_mut("projection", |_lua, this, ()| {
+            Ok(LMat4(this.canvas_mut()?.projection().into()))
+        });
+
         methods.add_method_mut("finish", |_lua, this, ctx_handle: ContextHandle| {
             let canvas = this
                 .0
@@ -251,6 +267,20 @@ impl UserData for LCanvas3d {
         methods.add_method_mut("set_default_scissor_rect", |_lua, this, ()| {
             this.canvas_mut()?.set_default_scissor_rect();
             Ok(())
+        });
+
+        // The raw view-projection matrix, instead of `set_camera` (whichever is set last wins).
+        methods.add_method_mut("set_projection", |_lua, this, projection: LMat4| {
+            this.canvas_mut()?.set_projection(projection.0);
+            Ok(())
+        });
+        // `transform * projection`, the same order as `LCanvas`'s.
+        methods.add_method_mut("mul_projection", |_lua, this, transform: LMat4| {
+            this.canvas_mut()?.mul_projection(transform.0);
+            Ok(())
+        });
+        methods.add_method_mut("projection", |_lua, this, ()| {
+            Ok(LMat4(this.canvas_mut()?.projection().into()))
         });
 
         methods.add_method_mut("finish", |_lua, this, ctx_handle: ContextHandle| {

@@ -4,13 +4,30 @@ use ggez::glam::Vec2;
 use ggez::graphics::{DrawMode, DrawParam};
 use mlua::{Error as LuaError, FromLua, Lua, Result as LuaResult, Value};
 
-use super::{LColor, LRect, LVec2, conversion_error, read_number};
+use super::{LColor, LMat4, LRect, LVec2, conversion_error, read_number};
 #[cfg(feature = "3d")]
 use super::{LQuat, LVec3};
 
+/// The 2D draw param fields `transform` replaces.
+const DRAW_PARAM_TRANSFORM_FIELDS: [&str; 7] =
+    ["x", "y", "dest", "rotation", "scale", "offset", "dest_rect"];
+
+/// Errors if `table` has one of `fields` next to `transform`.
+fn reject_with_transform(table: &mlua::Table, fields: &[&str]) -> LuaResult<()> {
+    for field in fields {
+        if table.contains_key(*field)? {
+            return Err(LuaError::runtime(format!(
+                "draw param 'transform' is a whole matrix, so it can't be combined with '{field}'"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// A `DrawParam` from an optional Lua table. Every field is optional, and `nil` means
 /// `DrawParam::new()`. Fields: `x`/`y` or `dest`, `rotation`, `scale` (number or Vec2),
-/// `offset`, `color`, `src`, `z`, and `dest_rect`.
+/// `offset`, `color`, `src`, `z`, `dest_rect`, and `transform` (a Mat4 replacing the
+/// positioning fields).
 ///
 /// `dest_rect = { x, y, w, h }` is ggez's shorthand for position *and scale*: `w`/`h` are scale
 /// factors, not pixels. It can't be combined with `x`/`y`, `dest` or `scale`, which would
@@ -25,6 +42,12 @@ impl FromLua for LDrawParam {
             other => return Err(conversion_error(&other, "DrawParam")),
         };
         let mut param = DrawParam::new();
+
+        // A matrix replaces every positioning field; ggez panics if they're set on top of it.
+        if let Some(transform) = table.get::<Option<LMat4>>("transform")? {
+            reject_with_transform(&table, &DRAW_PARAM_TRANSFORM_FIELDS)?;
+            param = param.transform(transform.0);
+        }
 
         if let Some(dest_rect) = table.get::<Option<LRect>>("dest_rect")? {
             for conflicting_key in ["x", "y", "dest", "scale"] {
@@ -74,14 +97,29 @@ impl FromLua for LDrawParam {
 
 /// The keys a 3D draw param table may have.
 #[cfg(feature = "3d")]
-const DRAW_PARAM_3D_KEYS: [&str; 7] = [
-    "position", "rotation", "scale", "pivot", "offset", "color", "z",
+const DRAW_PARAM_3D_KEYS: [&str; 8] = [
+    "position",
+    "rotation",
+    "scale",
+    "pivot",
+    "offset",
+    "color",
+    "z",
+    "transform",
 ];
+
+/// The 3D draw param fields `transform` replaces.
+#[cfg(feature = "3d")]
+const DRAW_PARAM_3D_TRANSFORM_FIELDS: [&str; 5] =
+    ["position", "rotation", "scale", "pivot", "offset"];
 
 /// A `DrawParam3d` from an optional Lua table; `nil` means `DrawParam3d::default()`. Fields:
 /// `position` (Vec3), `rotation` (Quat), `scale` (number or Vec3), `pivot` and `offset`
-/// (Vec3), `color`, and `z` (draw order: canvases and ordered instance arrays draw lower `z`
-/// first). Unknown keys are errors, so a typo isn't silently ignored.
+/// (Vec3), `color`, `z` (draw order: canvases and ordered instance arrays draw lower `z`
+/// first), and `transform` (a Mat4, the whole model matrix, replacing the positioning fields).
+/// ggez pivots the positioning fields around the mesh's center by default; a matrix pivots
+/// around the mesh's origin.
+/// Unknown keys are errors, so a typo isn't silently ignored.
 #[cfg(feature = "3d")]
 pub struct LDrawParam3d(pub ggez::graphics::DrawParam3d);
 
@@ -98,6 +136,10 @@ impl FromLua for LDrawParam3d {
         };
         super::reject_unknown_keys(&table, &DRAW_PARAM_3D_KEYS, "3D draw param")?;
         let mut param = DrawParam3d::default();
+        if let Some(transform) = table.get::<Option<LMat4>>("transform")? {
+            reject_with_transform(&table, &DRAW_PARAM_3D_TRANSFORM_FIELDS)?;
+            param = param.transform(ggez::graphics::Transform3d::Matrix(transform.0.into()));
+        }
         if let Some(position) = table.get::<Option<LVec3>>("position")? {
             param = param.position(position.0);
         }
@@ -234,6 +276,50 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.to_string().contains("'scale'"), "{error}");
+    }
+
+    #[test]
+    fn transform_sets_a_matrix_and_excludes_positioning_fields() {
+        let lua = lua_with_value_types();
+        let param = draw_param_from_script(
+            &lua,
+            "return { transform = ggez.Mat4.from_translation(ggez.Vec3.new(4, 5, 0)), color = ggez.Color.RED }",
+        )
+        .unwrap();
+        match param.transform {
+            Transform::Matrix(matrix) => assert_eq!(
+                ggez::glam::Mat4::from(matrix),
+                ggez::glam::Mat4::from_translation(ggez::glam::Vec3::new(4.0, 5.0, 0.0))
+            ),
+            Transform::Values { .. } => panic!("expected Transform::Matrix"),
+        }
+        assert_eq!(param.color, Color::RED);
+        let error = draw_param_from_script(
+            &lua,
+            "return { transform = ggez.Mat4.identity(), rotation = 1 }",
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("'rotation'"), "{error}");
+    }
+
+    #[cfg(feature = "3d")]
+    #[test]
+    fn draw_param_3d_transform() {
+        use ggez::graphics::Transform3d;
+
+        let lua = lua_with_value_types();
+        let param = lua
+            .load("return { transform = ggez.Mat4.from_scale(2) }")
+            .eval::<LDrawParam3d>()
+            .unwrap()
+            .0;
+        assert!(matches!(param.transform, Transform3d::Matrix(_)));
+        let error = lua
+            .load("return { transform = ggez.Mat4.identity(), position = ggez.Vec3.new(1, 2, 3) }")
+            .eval::<LDrawParam3d>()
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("'position'"), "{error}");
     }
 
     #[test]
