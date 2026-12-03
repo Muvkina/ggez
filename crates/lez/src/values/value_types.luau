@@ -1,5 +1,5 @@
 --!strict
--- lez's value types: Vec2, Vec3, Rect and Color, exposed as `ggez.Vec2` and so on.
+-- lez's value types: Vec2, Vec3, Rect, Color, Quat and Camera3d, exposed as `ggez.Vec2` and so on.
 --
 -- Each type is one table that is both its namespace (`ggez.Vec2.new`) and the metatable of its
 -- values (`__index` points back to it), so `vector:length()` and `ggez.Vec2.length(vector)` are
@@ -7,7 +7,8 @@
 -- accept tables whose metatable is the matching one, and returned values get it attached. Rust
 -- also adds `Color.from_hex` and the named colors, then makes every table read-only.
 --
--- Rect and Color methods mirror ggez's `Rect` and `Color` (`crates/ggez/src/graphics/types.rs`).
+-- Rect and Color methods mirror ggez's `Rect` and `Color` (`crates/ggez/src/graphics/types.rs`),
+-- Quat follows glam's `Quat`, and Camera3d ggez's `Camera3d` (`graphics/camera3d.rs`).
 -- The scripts' view of these types is declared in `lua-api/lez.d.luau`; keep both in sync.
 
 -- The fields of each type, for annotating the functions below.
@@ -15,6 +16,15 @@ type Vec2Fields = { x: number, y: number }
 type Vec3Fields = { x: number, y: number, z: number }
 type RectFields = { x: number, y: number, w: number, h: number }
 type ColorFields = { r: number, g: number, b: number, a: number }
+type QuatFields = { x: number, y: number, z: number, w: number }
+type Camera3dFields = {
+	position: Vec3Fields,
+	yaw: number,
+	pitch: number,
+	fovy: number,
+	znear: number,
+	zfar: number,
+}
 
 -- Errors point at the script calling `new`/`from` (level 3: check_number, then new/from).
 local function check_number(value: any, type_name: string, field_name: string): number
@@ -127,8 +137,10 @@ end
 local Vec3 = {}
 Vec3.__index = Vec3
 
-local function make_vec3(x: number, y: number, z: number)
-	return setmetatable({ x = x, y = y, z = z }, Vec3)
+-- Typed as the plain fields (the cast drops the metatable from the type) so results can be
+-- passed to the functions here, which take the fields; the same for `make_quat`.
+local function make_vec3(x: number, y: number, z: number): Vec3Fields
+	return setmetatable({ x = x, y = y, z = z }, Vec3) :: any
 end
 
 function Vec3.new(x: number, y: number, z: number)
@@ -362,9 +374,285 @@ function Color.__tostring(color: ColorFields)
 	return `Color({color.r}, {color.g}, {color.b}, {color.a})`
 end
 
+-- Quat -------------------------------------------------------------------------------------------
+
+-- A rotation, as a unit quaternion (x, y, z is the vector part, w the scalar part).
+local Quat = {}
+Quat.__index = Quat
+
+local function make_quat(x: number, y: number, z: number, w: number): QuatFields
+	return setmetatable({ x = x, y = y, z = z, w = w }, Quat) :: any
+end
+
+function Quat.new(x: number, y: number, z: number, w: number)
+	return make_quat(
+		check_number(x, "Quat", "x"),
+		check_number(y, "Quat", "y"),
+		check_number(z, "Quat", "z"),
+		check_number(w, "Quat", "w")
+	)
+end
+
+function Quat.from(table: any)
+	check_table(table, "Quat")
+	return make_quat(
+		check_number(table.x, "Quat", "x"),
+		check_number(table.y, "Quat", "y"),
+		check_number(table.z, "Quat", "z"),
+		check_number(table.w, "Quat", "w")
+	)
+end
+
+-- No rotation.
+function Quat.identity()
+	return make_quat(0, 0, 0, 1)
+end
+
+-- A rotation of `angle` radians around `axis` (any length but zero; it's normalized).
+function Quat.from_axis_angle(axis: Vec3Fields, angle: number)
+	local unit_axis = Vec3.normalized(axis)
+	if unit_axis.x == 0 and unit_axis.y == 0 and unit_axis.z == 0 then
+		error("Quat.from_axis_angle needs a non-zero axis", 2)
+	end
+	local half_sin = math.sin(angle / 2)
+	return make_quat(
+		unit_axis.x * half_sin,
+		unit_axis.y * half_sin,
+		unit_axis.z * half_sin,
+		math.cos(angle / 2)
+	)
+end
+
+-- `yaw` radians around Y, then `pitch` around the turned X axis, then `roll` (default 0) around
+-- the turned Z axis. Same as glam's `Quat::from_euler(EulerRot::YXZ, yaw, pitch, roll)`.
+function Quat.from_euler(yaw: number, pitch: number, roll: number?)
+	local yaw_rotation = make_quat(0, math.sin(yaw / 2), 0, math.cos(yaw / 2))
+	local pitch_rotation = make_quat(math.sin(pitch / 2), 0, 0, math.cos(pitch / 2))
+	local roll_angle = roll or 0
+	local roll_rotation = make_quat(0, 0, math.sin(roll_angle / 2), math.cos(roll_angle / 2))
+	return Quat.__mul(Quat.__mul(yaw_rotation, pitch_rotation), roll_rotation)
+end
+
+function Quat.length(rotation: QuatFields)
+	return math.sqrt(Quat.dot(rotation, rotation))
+end
+
+function Quat.dot(rotation: QuatFields, other: QuatFields)
+	return rotation.x * other.x + rotation.y * other.y + rotation.z * other.z + rotation.w * other.w
+end
+
+-- Back to unit length (rounding errors add up when rotations are combined many times). A zero
+-- quaternion becomes the identity.
+function Quat.normalized(rotation: QuatFields)
+	local length = Quat.length(rotation)
+	if length == 0 then
+		return make_quat(0, 0, 0, 1)
+	end
+	return make_quat(
+		rotation.x / length,
+		rotation.y / length,
+		rotation.z / length,
+		rotation.w / length
+	)
+end
+
+-- The opposite rotation.
+function Quat.inverse(rotation: QuatFields)
+	local length_squared = Quat.dot(rotation, rotation)
+	if length_squared == 0 then
+		return make_quat(0, 0, 0, 1)
+	end
+	return make_quat(
+		-rotation.x / length_squared,
+		-rotation.y / length_squared,
+		-rotation.z / length_squared,
+		rotation.w / length_squared
+	)
+end
+
+-- `vector` rotated by this rotation.
+function Quat.rotate(rotation: QuatFields, vector: Vec3Fields)
+	-- v + w * t + u x t, with u the vector part and t = 2 * (u x v).
+	local twice_cross_x = 2 * (rotation.y * vector.z - rotation.z * vector.y)
+	local twice_cross_y = 2 * (rotation.z * vector.x - rotation.x * vector.z)
+	local twice_cross_z = 2 * (rotation.x * vector.y - rotation.y * vector.x)
+	return make_vec3(
+		vector.x
+			+ rotation.w * twice_cross_x
+			+ (rotation.y * twice_cross_z - rotation.z * twice_cross_y),
+		vector.y
+			+ rotation.w * twice_cross_y
+			+ (rotation.z * twice_cross_x - rotation.x * twice_cross_z),
+		vector.z
+			+ rotation.w * twice_cross_z
+			+ (rotation.x * twice_cross_y - rotation.y * twice_cross_x)
+	)
+end
+
+-- Spherical interpolation along the shorter way: `amount` 0 gives `rotation`, 1 gives `other`.
+function Quat.slerp(rotation: QuatFields, other: QuatFields, amount: number)
+	local cosine = Quat.dot(rotation, other)
+	-- q and -q are the same rotation; flipping one takes the shorter way.
+	local target_sign = 1
+	if cosine < 0 then
+		cosine = -cosine
+		target_sign = -1
+	end
+	local start_weight, end_weight
+	if cosine > 0.9995 then
+		-- Nearly the same rotation: interpolate linearly (the angle is too small to divide by).
+		start_weight, end_weight = 1 - amount, amount
+	else
+		local angle = math.acos(cosine)
+		local angle_sin = math.sin(angle)
+		start_weight = math.sin((1 - amount) * angle) / angle_sin
+		end_weight = math.sin(amount * angle) / angle_sin
+	end
+	end_weight *= target_sign
+	return Quat.normalized(make_quat(
+		rotation.x * start_weight + other.x * end_weight,
+		rotation.y * start_weight + other.y * end_weight,
+		rotation.z * start_weight + other.z * end_weight,
+		rotation.w * start_weight + other.w * end_weight
+	))
+end
+
+-- `first * second` is `second`'s rotation followed by `first`'s, like glam.
+function Quat.__mul(first: QuatFields, second: QuatFields)
+	return make_quat(
+		first.w * second.x + first.x * second.w + first.y * second.z - first.z * second.y,
+		first.w * second.y - first.x * second.z + first.y * second.w + first.z * second.x,
+		first.w * second.z + first.x * second.y - first.y * second.x + first.z * second.w,
+		first.w * second.w - first.x * second.x - first.y * second.y - first.z * second.z
+	)
+end
+
+function Quat.__eq(left: QuatFields, right: QuatFields)
+	return left.x == right.x and left.y == right.y and left.z == right.z and left.w == right.w
+end
+
+function Quat.__tostring(rotation: QuatFields)
+	return `Quat({rotation.x}, {rotation.y}, {rotation.z}, {rotation.w})`
+end
+
+-- Camera3d ---------------------------------------------------------------------------------------
+
+-- A 3D camera: where it is, where it looks, and its perspective. `canvas3d:set_camera` takes the
+-- aspect ratio from the canvas, so there's none here. Unlike the other value types, `look_at`
+-- changes the camera itself, like setting its fields does.
+local Camera3d = {}
+Camera3d.__index = Camera3d
+
+-- ggez's `Projection::default()`.
+local DEFAULT_FIELD_OF_VIEW = math.rad(70)
+local DEFAULT_NEAR_PLANE = 0.1
+local DEFAULT_FAR_PLANE = 1000
+
+-- A copy of `position`, so changing the camera's position doesn't change the caller's Vec3.
+local function copy_position(position: any): Vec3Fields
+	if getmetatable(position) ~= Vec3 then
+		error(`Camera3d field 'position' must be a Vec3, got {typeof(position)}`, 3)
+	end
+	return make_vec3(position.x, position.y, position.z)
+end
+
+local function make_camera3d(
+	position: Vec3Fields,
+	yaw: number,
+	pitch: number,
+	fovy: number,
+	znear: number,
+	zfar: number
+)
+	return setmetatable({
+		position = position,
+		yaw = yaw,
+		pitch = pitch,
+		fovy = fovy,
+		znear = znear,
+		zfar = zfar,
+	}, Camera3d)
+end
+
+-- At `position` (default the origin), turned `yaw` radians around Y (0 looks along +X) and
+-- `pitch` radians up (both default 0). The field of view (`fovy`, vertical, radians) and the
+-- near and far planes (`znear`, `zfar`) get ggez's defaults: 70 degrees, 0.1 and 1000.
+function Camera3d.new(position: Vec3Fields?, yaw: number?, pitch: number?)
+	return make_camera3d(
+		if position == nil then make_vec3(0, 0, 0) else copy_position(position),
+		if yaw == nil then 0 else check_number(yaw, "Camera3d", "yaw"),
+		if pitch == nil then 0 else check_number(pitch, "Camera3d", "pitch"),
+		DEFAULT_FIELD_OF_VIEW,
+		DEFAULT_NEAR_PLANE,
+		DEFAULT_FAR_PLANE
+	)
+end
+
+-- `position`, `yaw` and `pitch` are required; `position` may be a plain table. `fovy`, `znear`
+-- and `zfar` default as in `new`.
+function Camera3d.from(table: any)
+	check_table(table, "Camera3d")
+	local position = table.position
+	if type(position) ~= "table" then
+		error(`Camera3d field 'position' must be a table, got {typeof(position)}`, 2)
+	end
+	local function optional_number(field_name: string, default: number): number
+		local value = table[field_name]
+		if value == nil then
+			return default
+		end
+		return check_number(value, "Camera3d", field_name)
+	end
+	return make_camera3d(
+		make_vec3(
+			check_number(position.x, "Vec3", "x"),
+			check_number(position.y, "Vec3", "y"),
+			check_number(position.z, "Vec3", "z")
+		),
+		check_number(table.yaw, "Camera3d", "yaw"),
+		check_number(table.pitch, "Camera3d", "pitch"),
+		optional_number("fovy", DEFAULT_FIELD_OF_VIEW),
+		optional_number("znear", DEFAULT_NEAR_PLANE),
+		optional_number("zfar", DEFAULT_FAR_PLANE)
+	)
+end
+
+-- The unit direction the camera looks in.
+function Camera3d.forward(camera: Camera3dFields)
+	local pitch_cos = math.cos(camera.pitch)
+	return make_vec3(
+		pitch_cos * math.cos(camera.yaw),
+		math.sin(camera.pitch),
+		pitch_cos * math.sin(camera.yaw)
+	)
+end
+
+-- The unit direction to the camera's right. It's level with the ground (it ignores pitch), so
+-- moving along it never changes height.
+function Camera3d.right(camera: Camera3dFields)
+	return make_vec3(-math.sin(camera.yaw), 0, math.cos(camera.yaw))
+end
+
+-- Turns the camera to look at `target`. Does nothing if `target` is the camera's position.
+function Camera3d.look_at(camera: Camera3dFields, target: Vec3Fields)
+	local direction = Vec3.normalized(Vec3.__sub(target, camera.position))
+	if direction.x == 0 and direction.y == 0 and direction.z == 0 then
+		return
+	end
+	camera.pitch = math.asin(math.clamp(direction.y, -1, 1))
+	camera.yaw = math.atan2(direction.z, direction.x)
+end
+
+function Camera3d.__tostring(camera: Camera3dFields)
+	local position = camera.position
+	return `Camera3d(position = ({position.x}, {position.y}, {position.z}), yaw = {camera.yaw}, pitch = {camera.pitch})`
+end
+
 return {
 	Vec2 = Vec2,
 	Vec3 = Vec3,
 	Rect = Rect,
 	Color = Color,
+	Quat = Quat,
+	Camera3d = Camera3d,
 }

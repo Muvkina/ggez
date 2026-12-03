@@ -3,7 +3,7 @@ use crate::{
     graphics::{self, Canvas3d, DrawParam3d, Image},
 };
 
-#[cfg(feature = "gltf")]
+#[cfg(any(feature = "obj", feature = "gltf"))]
 use crate::{GameError, GameResult};
 #[cfg(feature = "gltf")]
 use base64::Engine;
@@ -15,7 +15,7 @@ use gltf::scene::Transform;
 use image::EncodableLayout;
 #[cfg(feature = "obj")]
 use num_traits::FromPrimitive;
-#[cfg(feature = "gltf")]
+#[cfg(any(feature = "obj", feature = "gltf"))]
 use std::path::Path;
 
 use glam::Vec3;
@@ -759,14 +759,11 @@ impl<I: FromPrimitive> obj::FromRawVertex<I> for Vertex3d {
         let verts = if vertices.len() == tex_coords.len() && vertices.len() == normals.len() {
             std::iter::zip(vertices, tex_coords)
                 .zip(normals)
-                .map(|v| {
-                    println!("{v:?}");
-                    Vertex3d {
-                        pos: [v.0 .0 .0, v.0 .0 .1, v.0 .0 .2],
-                        tex_coord: [v.0 .1 .0, v.0 .1 .1],
-                        color: [1.0, 1.0, 1.0, 1.0],
-                        normals: [v.1 .0, v.1 .1, v.1 .2],
-                    }
+                .map(|v| Vertex3d {
+                    pos: [v.0 .0 .0, v.0 .0 .1, v.0 .0 .2],
+                    tex_coord: [v.0 .1 .0, v.0 .1 .1],
+                    color: [1.0, 1.0, 1.0, 1.0],
+                    normals: [v.1 .0, v.1 .1, v.1 .2],
                 })
                 .collect()
         } else {
@@ -874,6 +871,9 @@ impl Model {
         path: impl AsRef<Path>,
         image: impl Into<Option<Image>>,
     ) -> GameResult<Self> {
+        // glTF files bring their own textures.
+        #[cfg(not(feature = "obj"))]
+        let _ = image;
         match path.as_ref().extension() {
             Some(os_string) => match os_string.to_str() {
                 #[cfg(feature = "obj")]
@@ -897,15 +897,22 @@ impl Model {
         bytes: &[u8],
         image: impl Into<Option<Image>>,
     ) -> GameResult<Self> {
-        match Model::from_obj_bytes(gfx, bytes, image) {
-            Ok(model) => Ok(model),
-            Err(..) => match Model::from_gltf_bytes(gfx, bytes) {
-                Ok(model) => Ok(model),
-                Err(..) => Err(GameError::MeshError(
-                    "Bytes aren't an obj file or gltf file".to_string(),
-                )),
-            },
+        // Only the formats whose feature is enabled are tried.
+        #[cfg(feature = "obj")]
+        if let Ok(model) = Model::from_obj_bytes(gfx, bytes, image) {
+            return Ok(model);
         }
+        // glTF files bring their own textures.
+        #[cfg(not(feature = "obj"))]
+        let _ = image;
+        #[cfg(feature = "gltf")]
+        if let Ok(model) = Model::from_gltf_bytes(gfx, bytes) {
+            return Ok(model);
+        }
+        Err(GameError::MeshError(
+            "Bytes aren't an obj file or gltf file (each format needs its feature, `obj` or `gltf`)"
+                .to_string(),
+        ))
     }
 
     /// Load obj file from a path.

@@ -1,5 +1,6 @@
 //! `LCanvas` and its constructors: `ctx.graphics:new_canvas(...)`, `new_image_canvas(...)`,
-//! `new_screen_image_canvas(...)`, `new_msaa_canvas(...)`, `new_screen_msaa_canvas(...)`.
+//! `new_screen_image_canvas(...)`, `new_msaa_canvas(...)`, `new_screen_msaa_canvas(...)`. With
+//! the `3d` feature also `LCanvas3d` (`new_canvas3d(...)`, `new_image_canvas3d(...)`).
 
 use ggez::graphics::Canvas;
 use mlua::{
@@ -7,10 +8,15 @@ use mlua::{
     UserDataRefMut, Value,
 };
 
-use super::{GraphicsApi, LImage, LScreenImage, drawable};
+use super::{GraphicsApi, LImage, LMesh, LScreenImage, drawable};
 use crate::api::context::ContextHandle;
 use crate::error::GameResultExt;
-use crate::values::{LColor, LRect, blend_mode, blend_mode_name, sampler};
+use crate::values::{LColor, LDrawParam, LRect, blend_mode, blend_mode_name, sampler};
+#[cfg(feature = "3d")]
+use {
+    crate::values::{LCamera3d, alpha_mode, alpha_mode_values},
+    ggez::graphics::Canvas3d,
+};
 
 /// A ggez `Canvas`. It's an `Option` because `Canvas::finish` consumes the canvas, and
 /// Lua only ever lends us `&mut`, so `finish` takes it out and leaves `None`.
@@ -34,6 +40,18 @@ impl UserData for LCanvas {
             "draw",
             |lua, (canvas_userdata, drawable_value, param_value): (AnyUserData, Value, Value)| {
                 drawable::draw(lua, canvas_userdata, drawable_value, param_value)
+            },
+        );
+
+        // `draw` draws meshes untextured; this textures `mesh` with `image`, using the mesh's
+        // UV coordinates.
+        methods.add_method_mut(
+            "draw_textured_mesh",
+            |_lua, this, (mesh, image, param): (UserDataRef<LMesh>, UserDataRef<LImage>, LDrawParam)| {
+                // Mesh and Image clones are cheap handles to the same GPU buffers.
+                this.canvas_mut()?
+                    .draw_textured_mesh(mesh.0.clone(), image.0.clone(), param.0);
+                Ok(())
             },
         );
 
@@ -92,6 +110,125 @@ impl UserData for LCanvas {
             ctx_handle.with_mut(|ctx| canvas.finish(ctx))?.lua()
         });
     }
+}
+
+/// A ggez `Canvas3d`, plus the size of its target for the camera's aspect ratio. The canvas is
+/// an `Option` for the same reason as `LCanvas`'s.
+#[cfg(feature = "3d")]
+pub struct LCanvas3d {
+    canvas: Option<Canvas3d>,
+    target_width: u32,
+    target_height: u32,
+}
+
+#[cfg(feature = "3d")]
+impl LCanvas3d {
+    /// The canvas, or an error if `finish` was already called.
+    pub(super) fn canvas_mut(&mut self) -> LuaResult<&mut Canvas3d> {
+        self.canvas
+            .as_mut()
+            .ok_or_else(|| LuaError::runtime("canvas3d already finished"))
+    }
+}
+
+#[cfg(feature = "3d")]
+impl UserData for LCanvas3d {
+    fn add_methods<Methods: UserDataMethods<Self>>(methods: &mut Methods) {
+        // `add_function` for the same reason as `LCanvas`'s `draw`.
+        methods.add_function(
+            "draw",
+            |lua, (canvas_userdata, drawable_value, param_value): (AnyUserData, Value, Value)| {
+                drawable::draw3d(lua, canvas_userdata, drawable_value, param_value)
+            },
+        );
+
+        // Draws the following meshes as seen from `camera`, with the canvas's aspect ratio.
+        methods.add_method_mut("set_camera", |_lua, this, camera: LCamera3d| {
+            let camera = camera.to_camera(this.target_width, this.target_height);
+            this.canvas_mut()?.set_projection(camera.to_matrix());
+            Ok(())
+        });
+
+        // How the following meshes treat transparency; see `alpha_mode` in `values/names.rs`.
+        methods.add_method_mut(
+            "set_alpha_mode",
+            |_lua, this, (mode_name, setting): (String, Value)| {
+                this.canvas_mut()?
+                    .set_alpha_mode(alpha_mode(&mode_name, setting)?);
+                Ok(())
+            },
+        );
+        methods.add_method_mut("alpha_mode", |lua, this, ()| {
+            alpha_mode_values(lua, this.canvas_mut()?.alpha_mode())
+        });
+
+        methods.add_method_mut("set_sampler", |_lua, this, sampler_name: String| {
+            this.canvas_mut()?.set_sampler(sampler(&sampler_name)?);
+            Ok(())
+        });
+        methods.add_method_mut("set_default_sampler", |_lua, this, ()| {
+            this.canvas_mut()?.set_default_sampler();
+            Ok(())
+        });
+        methods.add_method_mut("set_scissor_rect", |_lua, this, rect: LRect| {
+            this.canvas_mut()?.set_scissor_rect(rect.0).lua()
+        });
+        methods.add_method_mut("scissor_rect", |_lua, this, ()| {
+            Ok(LRect(this.canvas_mut()?.scissor_rect()))
+        });
+        methods.add_method_mut("set_default_scissor_rect", |_lua, this, ()| {
+            this.canvas_mut()?.set_default_scissor_rect();
+            Ok(())
+        });
+
+        methods.add_method_mut("finish", |_lua, this, ctx_handle: ContextHandle| {
+            let canvas = this
+                .canvas
+                .take()
+                .ok_or_else(|| LuaError::runtime("canvas3d already finished"))?;
+            ctx_handle.with_mut(|ctx| canvas.finish(ctx))?.lua()
+        });
+    }
+}
+
+/// Adds the 3D canvas constructors to `ctx.graphics`, with the same clear color rule as the 2D
+/// ones. To draw 2D over a 3D scene (a HUD), finish the 3D canvas first, then draw with a 2D
+/// canvas that has no clear color.
+#[cfg(feature = "3d")]
+pub(super) fn add_graphics_methods_3d(methods: &mut impl UserDataMethods<GraphicsApi>) {
+    // `new_canvas3d(clear_color?)`: draws to the window.
+    methods.add_method(
+        "new_canvas3d",
+        |_lua, graphics, clear_color: Option<LColor>| {
+            let clear_color = clear_color.map(|color| color.0);
+            graphics.0.with(|ctx| {
+                let frame = ctx.gfx.frame();
+                LCanvas3d {
+                    canvas: Some(Canvas3d::from_frame(ctx, clear_color)),
+                    target_width: frame.width(),
+                    target_height: frame.height(),
+                }
+            })
+        },
+    );
+
+    // `new_image_canvas3d(image, clear_color?)`: draws into an image from `new_canvas_image`.
+    methods.add_method(
+        "new_image_canvas3d",
+        |_lua, graphics, (target_image, clear_color): (UserDataRef<LImage>, Option<LColor>)| {
+            let clear_color = clear_color.map(|color| color.0);
+            let target_image = target_image.0.clone();
+            let (target_width, target_height) = (target_image.width(), target_image.height());
+            let canvas = graphics
+                .0
+                .with(|ctx| Canvas3d::from_image(ctx, target_image, clear_color))?;
+            Ok(LCanvas3d {
+                canvas: Some(canvas),
+                target_width,
+                target_height,
+            })
+        },
+    );
 }
 
 /// Adds the canvas constructors to `ctx.graphics`. Each takes its target(s) first and an

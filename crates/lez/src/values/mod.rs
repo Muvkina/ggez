@@ -1,9 +1,12 @@
 //! By-value conversions between Lua values and ggez value types.
 //!
 //! Nothing here needs a ggez `Context` or a window, so these conversions can be unit-tested
-//! with `value_types::lua_with_value_types()`. The value types (Vec2, Vec3, Rect, Color) are
-//! tables with a lez-owned metatable (`value_types.rs`); each has exactly that one Lua form.
+//! with `value_types::lua_with_value_types()`. The value types (Vec2, Vec3, Rect, Color, Quat,
+//! Camera3d) are tables with a lez-owned metatable (`value_types.rs`); each has exactly that one
+//! Lua form.
 
+#[cfg(feature = "3d")]
+mod camera3d;
 mod color;
 mod draw_param;
 mod json;
@@ -13,10 +16,16 @@ mod options;
 mod text_fragment;
 pub(crate) mod value_types;
 
+#[cfg(feature = "3d")]
+pub use camera3d::LCamera3d;
 pub use color::{LColor, parse_hex_color};
+#[cfg(feature = "3d")]
+pub use draw_param::LDrawParam3d;
 pub use draw_param::{LDrawMode, LDrawParam};
 pub use json::{decode_json, encode_json};
-pub use math::{LRect, LVec2, LVec3};
+pub use math::{LQuat, LRect, LVec2, LVec3};
+#[cfg(feature = "3d")]
+pub(crate) use names::{alpha_mode, alpha_mode_values};
 pub(crate) use names::{
     blend_mode, blend_mode_name, key_code, modifier, mouse_button, sampler, text_align,
 };

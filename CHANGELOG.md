@@ -72,6 +72,9 @@
   of its resources.
 - Convert draw and per-instance tint colors from sRGB to linear in vertex shaders.
   See `resources/vertex.wgsl`.
+- `DrawParam3d::color` tints like `DrawParam::color` in 2D: it's multiplied with the texture
+  and vertex colors, for plain and instanced 3D draws alike. Its default is opaque white (it was
+  white with alpha 0, when alpha meant blend strength). Previously plain mesh draws ignored it.
 
 ## Fixed
 
@@ -86,6 +89,9 @@
 - `Canvas3d` works with MSAA (its depth image now has the target's sample count).
 - `InstanceArray3d` instance and array colors are applied (instanced 3D draws used the
   non-instanced fragment shader).
+- ggez builds with only the `obj` or only the `gltf` feature (before, only both together
+  compiled). `Model::from_bytes` tries the formats whose feature is enabled.
+- Loading an OBJ file with UVs and normals no longer prints every vertex.
 - Instance arrays reuse their GPU buffers when they're big enough, instead of creating new ones
   on every change (a second change within one frame still gets new buffers, so earlier draws in
   that frame keep their data).

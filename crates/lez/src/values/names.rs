@@ -57,6 +57,83 @@ const MODIFIERS: [(&str, ModifiersState); 4] = [
     ("Meta", ModifiersState::META),
 ];
 
+/// An `AlphaMode` from `canvas3d:set_alpha_mode(mode_name, setting?)`: `"Opaque"`,
+/// `"Discard"` with a cutoff alpha 0..1 (default 0.5, rounded to tenths as ggez stores it) or
+/// `"Blend"` with a blend mode name (default `"Alpha"`).
+#[cfg(feature = "3d")]
+pub(crate) fn alpha_mode(
+    mode_name: &str,
+    setting: mlua::Value,
+) -> LuaResult<ggez::graphics::AlphaMode> {
+    use ggez::graphics::AlphaMode;
+    use mlua::Value;
+
+    let no_setting = |mode: AlphaMode| match setting {
+        Value::Nil => Ok(mode),
+        _ => Err(LuaError::runtime(format!(
+            "alpha mode '{mode_name}' takes no setting"
+        ))),
+    };
+    match mode_name {
+        "Opaque" => no_setting(AlphaMode::Opaque),
+        "Discard" => {
+            let cutoff = match setting {
+                Value::Nil => 0.5,
+                Value::Number(cutoff) => cutoff,
+                Value::Integer(cutoff) => cutoff as f64,
+                other => {
+                    return Err(LuaError::runtime(format!(
+                        "the \"Discard\" cutoff must be a number from 0 to 1, got {}",
+                        other.type_name()
+                    )));
+                }
+            };
+            if !(0.0..=1.0).contains(&cutoff) {
+                return Err(LuaError::runtime(format!(
+                    "the \"Discard\" cutoff must be from 0 to 1, got {cutoff}"
+                )));
+            }
+            Ok(AlphaMode::Discard {
+                // In range, so the cast can't overflow.
+                cutoff: (cutoff * 10.0).round() as i8,
+            })
+        }
+        "Blend" => {
+            let blend_mode = match setting {
+                Value::Nil => ggez::graphics::BlendMode::ALPHA,
+                Value::String(name) => blend_mode(&name.to_str()?)?,
+                other => {
+                    return Err(LuaError::runtime(format!(
+                        "the \"Blend\" setting must be a blend mode name, got {}",
+                        other.type_name()
+                    )));
+                }
+            };
+            Ok(AlphaMode::Blend { blend_mode })
+        }
+        unknown_name => Err(LuaError::runtime(format!(
+            "unknown alpha mode '{unknown_name}' (use \"Opaque\", \"Discard\" or \"Blend\")"
+        ))),
+    }
+}
+
+/// `canvas3d:alpha_mode()`'s results: the mode's name and its setting (the cutoff 0..1 for
+/// `"Discard"`, the blend mode name for `"Blend"`, nil for `"Opaque"`).
+#[cfg(feature = "3d")]
+pub(crate) fn alpha_mode_values(
+    lua: &mlua::Lua,
+    mode: ggez::graphics::AlphaMode,
+) -> LuaResult<(&'static str, mlua::Value)> {
+    use ggez::graphics::AlphaMode;
+    use mlua::IntoLua;
+
+    Ok(match mode {
+        AlphaMode::Opaque => ("Opaque", mlua::Value::Nil),
+        AlphaMode::Discard { cutoff } => ("Discard", (f64::from(cutoff) / 10.0).into_lua(lua)?),
+        AlphaMode::Blend { blend_mode } => ("Blend", blend_mode_name(blend_mode).into_lua(lua)?),
+    })
+}
+
 /// The name of each entry in `table`, for error messages: `"Alpha", "Add", ...`.
 fn quoted_names<Value>(table: &[(&str, Value)]) -> String {
     table

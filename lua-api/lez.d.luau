@@ -58,8 +58,8 @@
 -- Value types
 --------------------------------------------------------------------------------
 
--- Vec2, Vec3, Rect and Color are tables with methods, made with their constructors:
--- `ggez.Vec2.new(x, y)`, `ggez.Rect.new(x, y, w, h)`, `ggez.Color.new(r, g, b, a?)`.
+-- Vec2, Vec3, Rect, Color, Quat and Camera3d are tables with methods, made with their
+-- constructors: `ggez.Vec2.new(x, y)`, `ggez.Rect.new(x, y, w, h)`, `ggez.Color.new(r, g, b, a?)`.
 -- The API only accepts values made that way, so a plain `{ x = 1, y = 2 }` is an error
 -- (also here, at type-check time). Convert plain tables, e.g. from `ggez.json_decode`, with
 -- `ggez.Vec2.from(table)`. Fields can be read and changed directly (`position.x += 1`);
@@ -88,7 +88,7 @@ declare extern type Vec2 with
     function __eq(self, other: Vec2): boolean
 end
 
--- Used by spatial audio.
+-- Used by spatial audio and 3D.
 declare extern type Vec3 with
     x: number
     y: number
@@ -138,6 +138,48 @@ declare extern type Color with
     function __eq(self, other: Color): boolean
 end
 
+-- A rotation (a unit quaternion). Build one with ggez.Quat.from_euler or from_axis_angle rather
+-- than from its fields.
+declare extern type Quat with
+    x: number
+    y: number
+    z: number
+    w: number
+    function length(self): number
+    function dot(self, other: Quat): number
+    -- Back to unit length; rounding errors add up when rotations are combined many times.
+    function normalized(self): Quat
+    -- The opposite rotation.
+    function inverse(self): Quat
+    -- The vector rotated by this rotation.
+    function rotate(self, vector: Vec3): Vec3
+    -- Interpolates along the shorter way: amount 0 gives self, 1 gives other.
+    function slerp(self, other: Quat, amount: number): Quat
+    -- `first * second` is second's rotation followed by first's.
+    function __mul(self, other: Quat): Quat
+    function __eq(self, other: Quat): boolean
+end
+
+-- A 3D camera for canvas3d:set_camera, which takes the aspect ratio from the canvas.
+-- yaw turns around Y (0 looks along +X, pi/2 along +Z); pitch turns up (positive) or down.
+declare extern type Camera3d with
+    position: Vec3
+    yaw: number
+    pitch: number
+    -- Vertical field of view in radians, between 0 and pi (default 70 degrees).
+    fovy: number
+    -- Nothing nearer than znear or farther than zfar is drawn (defaults 0.1 and 1000);
+    -- 0 < znear < zfar.
+    znear: number
+    zfar: number
+    -- The unit direction the camera looks in.
+    function forward(self): Vec3
+    -- The unit direction to the camera's right, level with the ground (ignores pitch).
+    function right(self): Vec3
+    -- Turns this camera (changing its yaw and pitch) to look at target.
+    function look_at(self, target: Vec3): ()
+end
+
 -- "fill", "line" (1px stroke), or a number for a stroke of that width.
 export type DrawMode = "fill" | "line" | number
 
@@ -161,6 +203,23 @@ export type DrawParam = {
     -- (not pixels). Can't be combined with x/y, dest or scale.
     dest_rect: Rect?,
 }
+
+-- Every field is optional; unknown keys are errors.
+export type DrawParam3d = {
+    position: Vec3?,
+    rotation: Quat?,
+    -- A single number scales uniformly.
+    scale: (number | Vec3)?,
+    -- The point rotation and scale happen around (default: the drawable's center).
+    pivot: Vec3?,
+    -- Moves the drawable before rotation and scale (default: its center to the origin).
+    offset: Vec3?,
+    -- Multiplied with the texture and vertex colors; white (the default) leaves them as is.
+    color: Color?,
+}
+
+-- How canvas3d draws transparency; see Canvas3d:set_alpha_mode.
+export type AlphaModeName = "Opaque" | "Discard" | "Blend"
 
 export type BlendModeName = "Alpha" | "Add" | "Subtract" | "Invert" | "Multiply" | "Replace" | "Lighten" | "Darken" | "Premultiplied"
 
@@ -586,6 +645,41 @@ declare ggez: {
         MAGENTA: Color,
         YELLOW: Color,
     },
+    Quat: {
+        -- Fields are normalized when a Quat is used; all zeros is an error.
+        new: (x: number, y: number, z: number, w: number) -> Quat,
+        from: (table: { x: number, y: number, z: number, w: number }) -> Quat,
+        -- No rotation.
+        identity: () -> Quat,
+        -- angle radians around axis (any length but zero).
+        from_axis_angle: (axis: Vec3, angle: number) -> Quat,
+        -- yaw around Y, then pitch around the turned X axis, then roll (default 0) around the
+        -- turned Z axis (glam's EulerRot::YXZ).
+        from_euler: (yaw: number, pitch: number, roll: number?) -> Quat,
+        length: (rotation: Quat) -> number,
+        dot: (rotation: Quat, other: Quat) -> number,
+        normalized: (rotation: Quat) -> Quat,
+        inverse: (rotation: Quat) -> Quat,
+        rotate: (rotation: Quat, vector: Vec3) -> Vec3,
+        slerp: (rotation: Quat, other: Quat, amount: number) -> Quat,
+    },
+    Camera3d: {
+        -- At position (default the origin), turned yaw and pitch (default 0) radians, with the
+        -- default fovy, znear and zfar.
+        new: (position: Vec3?, yaw: number?, pitch: number?) -> Camera3d,
+        -- position (a Vec3 or plain table), yaw and pitch are required; the rest default.
+        from: (table: {
+            position: { x: number, y: number, z: number },
+            yaw: number,
+            pitch: number,
+            fovy: number?,
+            znear: number?,
+            zfar: number?,
+        }) -> Camera3d,
+        forward: (camera: Camera3d) -> Vec3,
+        right: (camera: Camera3d) -> Vec3,
+        look_at: (camera: Camera3d, target: Vec3) -> (),
+    },
     -- Table, string, number, boolean or nil -> JSON text (keys sorted). Lists (keys 1..n)
     -- become arrays, with holes as null. Other tables need string keys: JSON has no number
     -- keys, and decoding always gives string keys back. Errors on functions, userdata,
@@ -621,6 +715,19 @@ end
 declare extern type Mesh with
     -- The smallest Rect containing every vertex, in the mesh's own coordinates.
     function bounding_box(self): Rect
+end
+
+-- 3D geometry stored on the GPU, with its texture. Create once and reuse.
+declare extern type Mesh3d with
+    -- The box containing every vertex, in the mesh's own coordinates: its center and half its
+    -- size, or nil, nil for a mesh without vertices.
+    function bounding_box(self): (Vec3?, Vec3?)
+end
+
+-- The meshes of a glTF or OBJ file, drawn together.
+declare extern type Model with
+    -- Like Mesh3d's, around all of the model's meshes.
+    function bounding_box(self): (Vec3?, Vec3?)
 end
 
 -- ctx.time
@@ -813,6 +920,24 @@ declare extern type Graphics with
     function new_msaa_canvas(self, msaa_image: Image, resolve_image: Image, clear_color: Color?): Canvas
     function new_screen_msaa_canvas(self, msaa_screen_image: ScreenImage, resolve_screen_image: ScreenImage, clear_color: Color?): Canvas
 
+    -- 3D canvases: the same clear_color rule as the 2D ones. For a HUD, finish the 3D canvas
+    -- first, then draw with a 2D canvas that has no clear color.
+    function new_canvas3d(self, clear_color: Color?): Canvas3d
+    function new_image_canvas3d(self, image: Image, clear_color: Color?): Canvas3d
+
+    -- 3D meshes, centered on the origin. image is the texture (white if nil). Back faces aren't
+    -- drawn; invert flips the side the faces point to (a plane facing down, a pyramid seen
+    -- from inside).
+    -- A box size.x wide, size.y high and size.z deep.
+    function new_cube(self, size: Vec3, image: Image?): Mesh3d
+    -- A base_size.x by base_size.y base on the XZ plane with its tip height above.
+    function new_pyramid(self, base_size: Vec2, height: number, image: Image?, invert: boolean?): Mesh3d
+    -- A size.x by size.y rectangle on the XZ plane, facing up (+Y).
+    function new_plane(self, size: Vec2, image: Image?, invert: boolean?): Mesh3d
+    -- A glTF (.gltf, .glb) or OBJ (.obj) file from the project. image textures an OBJ model
+    -- (OBJ materials aren't read); glTF files bring their own textures.
+    function load_model(self, path: string, image: Image?): Model
+
     -- Meshes. tolerance (default 0.1): max distance from the true curve; smaller is smoother.
     function new_circle(self, mode: DrawMode, x: number, y: number, radius: number, color: Color, tolerance: number?): Mesh
     function new_ellipse(self, mode: DrawMode, x: number, y: number, radius_x: number, radius_y: number, color: Color, tolerance: number?): Mesh
@@ -874,6 +999,8 @@ export type Drawable = Image | Mesh | Text | { draw: (any, Canvas, DrawParam?) -
 declare extern type Canvas with
     -- `canvas:draw(image)`, `canvas:draw(mesh, {x = 10, y = 20})`, `canvas:draw(my_table)`
     function draw(self, drawable: Drawable, param: DrawParam?): ()
+    -- canvas:draw draws meshes untextured; this textures mesh with image using its UVs.
+    function draw_textured_mesh(self, mesh: Mesh, image: Image, param: DrawParam?): ()
     -- Submits the canvas. A canvas can only be finished once.
     function finish(self, ctx: Context): ()
     function set_sampler(self, sampler: SamplerName): ()
@@ -891,4 +1018,32 @@ declare extern type Canvas with
     function set_screen_coordinates(self, rect: Rect): ()
     -- nil unless set_screen_coordinates was used.
     function screen_coordinates(self): Rect?
+end
+
+-- Anything canvas3d:draw accepts: a 3D mesh or model, or any table with a
+-- `draw(self, canvas3d, param)` method.
+export type Drawable3d = Mesh3d | Model | { draw: (any, Canvas3d, DrawParam3d?) -> () }
+
+declare extern type Canvas3d with
+    -- `canvas3d:draw(cube, { position = ggez.Vec3.new(0, 1, 0) })`
+    function draw(self, drawable: Drawable3d, param: DrawParam3d?): ()
+    -- Draws the following meshes as seen from camera. Set it before drawing.
+    function set_camera(self, camera: Camera3d): ()
+    -- How the following meshes treat transparency:
+    --   "Opaque": no transparency.
+    --   "Discard", cutoff: pixels with alpha below cutoff (0..1, default 0.5, rounded to
+    --     tenths) aren't drawn; the rest are opaque. The default mode; suits cut-outs like
+    --     leaves and fences and needs no sorting.
+    --   "Blend", blend_mode: blends with what's behind (default "Alpha"). Depth is still
+    --     written, so draw blended meshes after opaque ones, farthest first.
+    function set_alpha_mode(self, mode: AlphaModeName, setting: (number | BlendModeName)?): ()
+    -- The mode and its setting (the cutoff, the blend mode name, or nil for "Opaque").
+    function alpha_mode(self): (AlphaModeName, (number | BlendModeName | "Custom")?)
+    function set_sampler(self, sampler: SamplerName): ()
+    function set_default_sampler(self): ()
+    function set_scissor_rect(self, rect: Rect): ()
+    function scissor_rect(self): Rect
+    function set_default_scissor_rect(self): ()
+    -- Submits the canvas. A canvas can only be finished once.
+    function finish(self, ctx: Context): ()
 end

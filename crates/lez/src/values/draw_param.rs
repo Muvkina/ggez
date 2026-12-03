@@ -1,10 +1,12 @@
-//! `DrawParam` and `DrawMode` from Lua values.
+//! `DrawParam`, `DrawParam3d` and `DrawMode` from Lua values.
 
 use ggez::glam::Vec2;
 use ggez::graphics::{DrawMode, DrawParam};
 use mlua::{Error as LuaError, FromLua, Lua, Result as LuaResult, Value};
 
 use super::{LColor, LRect, LVec2, conversion_error, read_number};
+#[cfg(feature = "3d")]
+use super::{LQuat, LVec3};
 
 /// A `DrawParam` from an optional Lua table. Every field is optional, and `nil` means
 /// `DrawParam::new()`. Fields: `x`/`y` or `dest`, `rotation`, `scale` (number or Vec2),
@@ -67,6 +69,55 @@ impl FromLua for LDrawParam {
             param = param.z(z_index);
         }
         Ok(LDrawParam(param))
+    }
+}
+
+/// The keys a 3D draw param table may have.
+#[cfg(feature = "3d")]
+const DRAW_PARAM_3D_KEYS: [&str; 6] = ["position", "rotation", "scale", "pivot", "offset", "color"];
+
+/// A `DrawParam3d` from an optional Lua table; `nil` means `DrawParam3d::default()`. Fields:
+/// `position` (Vec3), `rotation` (Quat), `scale` (number or Vec3), `pivot` and `offset`
+/// (Vec3), and `color`. Unknown keys are errors, so a typo isn't silently ignored.
+#[cfg(feature = "3d")]
+pub struct LDrawParam3d(pub ggez::graphics::DrawParam3d);
+
+#[cfg(feature = "3d")]
+impl FromLua for LDrawParam3d {
+    fn from_lua(value: Value, lua: &Lua) -> LuaResult<Self> {
+        use ggez::glam::Vec3;
+        use ggez::graphics::DrawParam3d;
+
+        let table = match value {
+            Value::Nil => return Ok(LDrawParam3d(DrawParam3d::default())),
+            Value::Table(table) => table,
+            other => return Err(conversion_error(&other, "DrawParam3d")),
+        };
+        super::reject_unknown_keys(&table, &DRAW_PARAM_3D_KEYS, "3D draw param")?;
+        let mut param = DrawParam3d::default();
+        if let Some(position) = table.get::<Option<LVec3>>("position")? {
+            param = param.position(position.0);
+        }
+        if let Some(rotation) = table.get::<Option<LQuat>>("rotation")? {
+            param = param.rotation(rotation.0);
+        }
+        // Scale: a single number scales uniformly, a table is a Vec3.
+        match table.get::<Value>("scale")? {
+            Value::Nil => {}
+            Value::Number(uniform_scale) => param = param.scale(Vec3::splat(uniform_scale as f32)),
+            Value::Integer(uniform_scale) => param = param.scale(Vec3::splat(uniform_scale as f32)),
+            scale_table => param = param.scale(LVec3::from_lua(scale_table, lua)?.0),
+        }
+        if let Some(pivot) = table.get::<Option<LVec3>>("pivot")? {
+            param = param.pivot(pivot.0);
+        }
+        if let Some(offset) = table.get::<Option<LVec3>>("offset")? {
+            param = param.offset(offset.0);
+        }
+        if let Some(color) = table.get::<Option<LColor>>("color")? {
+            param = param.color(color.0);
+        }
+        Ok(LDrawParam3d(param))
     }
 }
 
@@ -183,6 +234,47 @@ mod tests {
     fn non_table_params_are_errors() {
         let lua = lua_with_value_types();
         assert!(draw_param_from_script(&lua, "return 'big'").is_err());
+    }
+
+    #[cfg(feature = "3d")]
+    #[test]
+    fn draw_param_3d_fields() {
+        use ggez::glam::{Quat, Vec3};
+        use ggez::graphics::Transform3d;
+
+        let lua = lua_with_value_types();
+        let param = lua
+            .load(
+                "return { position = ggez.Vec3.new(1, 2, 3), scale = 2, \
+                 rotation = ggez.Quat.from_axis_angle(ggez.Vec3.new(0, 1, 0), 1), \
+                 color = ggez.Color.RED }",
+            )
+            .eval::<LDrawParam3d>()
+            .unwrap()
+            .0;
+        let Transform3d::Values {
+            pos,
+            rotation,
+            scale,
+            ..
+        } = param.transform
+        else {
+            panic!("expected Transform3d::Values");
+        };
+        assert_eq!(Vec3::from(pos), Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(Vec3::from(scale), Vec3::splat(2.0));
+        assert!(Quat::from(rotation).abs_diff_eq(Quat::from_rotation_y(1.0), 1e-6));
+        assert_eq!(param.color, Color::RED);
+
+        let error = lua
+            .load("return { positon = ggez.Vec3.new(1, 2, 3) }")
+            .eval::<LDrawParam3d>()
+            .err()
+            .unwrap();
+        assert!(
+            error.to_string().contains("unknown key 'positon'"),
+            "{error}"
+        );
     }
 
     #[test]

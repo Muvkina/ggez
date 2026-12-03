@@ -5,8 +5,13 @@ edition = "2024"
 license = "MIT"
 
 [features]
+# The runner and editor builds always include 3D, so lez.d.luau declares one API everywhere.
+default = ["3d", "gltf", "obj"]
 # 3D bindings (PLAN Phase 0 item 11); enables ggez's 3D API.
 3d = ["ggez/3d"]
+# Model loading for `ctx.graphics:load_model`: glTF (.gltf, .glb) and OBJ files.
+gltf = ["3d", "ggez/gltf"]
+obj = ["3d", "ggez/obj"]
 
 [dependencies]
 mlua.workspace = true

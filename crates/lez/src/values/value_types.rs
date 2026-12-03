@@ -1,8 +1,8 @@
-//! The value types `ggez.Vec2`, `ggez.Vec3`, `ggez.Rect` and `ggez.Color`: tables with a
-//! lez-owned metatable that holds their methods and operators.
+//! The value types `ggez.Vec2`, `ggez.Vec3`, `ggez.Rect`, `ggez.Color`, `ggez.Quat` and
+//! `ggez.Camera3d`: tables with a lez-owned metatable that holds their methods and operators.
 //!
 //! The methods are written in Luau (`value_types.luau`, embedded here) so that scripts calling
-//! them never cross into Rust. Rust keeps the four type tables (each is also the metatable of
+//! them never cross into Rust. Rust keeps the type tables (each is also the metatable of
 //! its values) to check arguments and to attach them to returned values:
 //!
 //! - [`checked_value_table`]: bindings accept only tables with the right metatable, so a plain
@@ -37,14 +37,18 @@ pub(crate) enum ValueType {
     Vec3,
     Rect,
     Color,
+    Quat,
+    Camera3d,
 }
 
 impl ValueType {
-    const ALL: [ValueType; 4] = [
+    const ALL: [ValueType; 6] = [
         ValueType::Vec2,
         ValueType::Vec3,
         ValueType::Rect,
         ValueType::Color,
+        ValueType::Quat,
+        ValueType::Camera3d,
     ];
 
     /// The name scripts see (`ggez.Vec2`), also the key in `value_types.luau`'s result.
@@ -54,6 +58,8 @@ impl ValueType {
             ValueType::Vec3 => "Vec3",
             ValueType::Rect => "Rect",
             ValueType::Color => "Color",
+            ValueType::Quat => "Quat",
+            ValueType::Camera3d => "Camera3d",
         }
     }
 }
@@ -65,6 +71,8 @@ struct ValueTypeTables {
     vec3: Table,
     rect: Table,
     color: Table,
+    quat: Table,
+    camera3d: Table,
 }
 
 impl ValueTypeTables {
@@ -74,11 +82,13 @@ impl ValueTypeTables {
             ValueType::Vec3 => &self.vec3,
             ValueType::Rect => &self.rect,
             ValueType::Color => &self.color,
+            ValueType::Quat => &self.quat,
+            ValueType::Camera3d => &self.camera3d,
         }
     }
 }
 
-/// Adds `Vec2`, `Vec3`, `Rect` and `Color` to `ggez_table`, and remembers them for the
+/// Adds the value types (`Vec2`, `Vec3`, `Rect`, `Color`, `Quat`, `Camera3d`) to `ggez_table`, and remembers them for the
 /// conversions. `Color` also gets `from_hex` and the named colors (`ggez.Color.RED`). All the
 /// tables are made read-only: the sandbox only protects the first level of globals, and a script
 /// changing `ggez.Rect.contains` or `ggez.Color.RED.r` would affect every file in the project.
@@ -98,6 +108,8 @@ pub(crate) fn add_value_types(lua: &Lua, ggez_table: &Table) -> LuaResult<()> {
         vec3: type_tables.get(ValueType::Vec3.name())?,
         rect: type_tables.get(ValueType::Rect.name())?,
         color: type_tables.get(ValueType::Color.name())?,
+        quat: type_tables.get(ValueType::Quat.name())?,
+        camera3d: type_tables.get(ValueType::Camera3d.name())?,
     });
 
     let color_table = type_table(lua, ValueType::Color)?;

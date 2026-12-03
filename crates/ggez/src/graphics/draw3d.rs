@@ -9,7 +9,8 @@ use super::ZIndex;
 pub struct DrawParam3d {
     /// The transform of the mesh to draw see `Transform3d`
     pub transform: Transform3d,
-    /// The alpha component is used for intensity of blending instead of actual alpha
+    /// Multiplied with the texture and vertex colors (white leaves them unchanged), like
+    /// `DrawParam::color` in 2D. Its alpha counts towards the `AlphaMode` cutoff and blending.
     pub color: Color,
     /// This is used for the order of rendering
     pub z: ZIndex,
@@ -123,7 +124,7 @@ impl Default for DrawParam3d {
     fn default() -> Self {
         Self {
             transform: Transform3d::default(),
-            color: Color::new(1.0, 1.0, 1.0, 0.0),
+            color: Color::WHITE,
             z: 0,
         }
     }

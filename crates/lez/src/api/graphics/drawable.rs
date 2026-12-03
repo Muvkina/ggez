@@ -1,9 +1,14 @@
-//! The single place that decides what `canvas:draw` can draw.
+//! The single place that decides what `canvas:draw` and `canvas3d:draw` can draw.
 
 use mlua::{AnyUserData, Error as LuaError, FromLua, Function, Lua, Result as LuaResult, Value};
 
 use super::{LCanvas, LImage, LMesh, LText};
 use crate::values::LDrawParam;
+#[cfg(feature = "3d")]
+use {
+    super::{LCanvas3d, LMesh3d, LModel},
+    crate::values::LDrawParam3d,
+};
 
 /// Implements `canvas:draw(drawable, param?)`.
 ///
@@ -41,6 +46,40 @@ pub(super) fn draw(
         canvas.draw(&text.0, param.0);
     } else {
         return Err(LuaError::runtime("canvas:draw expects a drawable"));
+    }
+    Ok(())
+}
+
+/// Implements `canvas3d:draw(drawable, param?)`, like [`draw`] for 2D: a Mesh3d, a Model, or a
+/// Lua table with a `draw(self, canvas3d, param)` method.
+#[cfg(feature = "3d")]
+pub(super) fn draw3d(
+    lua: &Lua,
+    canvas_userdata: AnyUserData,
+    drawable_value: Value,
+    param_value: Value,
+) -> LuaResult<()> {
+    // Lua-defined drawable first, with no canvas borrow held (see `draw`).
+    let custom_draw = match &drawable_value {
+        Value::Table(table) => table.get::<Option<Function>>("draw")?,
+        _ => None,
+    };
+    if let Some(draw_function) = custom_draw {
+        return draw_function.call::<()>((drawable_value, canvas_userdata, param_value));
+    }
+
+    let param = LDrawParam3d::from_lua(param_value, lua)?;
+    let mut canvas_wrapper = canvas_userdata.borrow_mut::<LCanvas3d>()?;
+    let canvas = canvas_wrapper.canvas_mut()?;
+    let Value::UserData(drawable_userdata) = drawable_value else {
+        return Err(LuaError::runtime("canvas3d:draw expects a 3D drawable"));
+    };
+    if let Ok(mesh) = drawable_userdata.borrow::<LMesh3d>() {
+        canvas.draw(&mesh.0, param.0);
+    } else if let Ok(model) = drawable_userdata.borrow::<LModel>() {
+        canvas.draw(&model.0, param.0);
+    } else {
+        return Err(LuaError::runtime("canvas3d:draw expects a 3D drawable"));
     }
     Ok(())
 }

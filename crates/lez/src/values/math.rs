@@ -1,7 +1,7 @@
-//! Vectors and rectangles: the `ggez.Vec2`, `ggez.Vec3` and `ggez.Rect` values from
-//! `value_types.rs`. Arguments must be values of the right type, not plain tables.
+//! Vectors, rotations and rectangles: the `ggez.Vec2`, `ggez.Vec3`, `ggez.Quat` and `ggez.Rect`
+//! values from `value_types.rs`. Arguments must be values of the right type, not plain tables.
 
-use ggez::glam::{Vec2, Vec3};
+use ggez::glam::{Quat, Vec2, Vec3};
 use ggez::graphics::Rect;
 use mlua::{FromLua, IntoLua, Lua, Result as LuaResult, Value};
 
@@ -21,7 +21,7 @@ impl FromLua for LVec2 {
     }
 }
 
-/// A `Vec3` from a `ggez.Vec3` value. Used for spatial audio now and 3D later.
+/// A `Vec3` as a `ggez.Vec3` value. Used for spatial audio and 3D.
 pub struct LVec3(pub Vec3);
 
 impl FromLua for LVec3 {
@@ -32,6 +32,37 @@ impl FromLua for LVec3 {
             read_value_field(&table, "y", ValueType::Vec3)?,
             read_value_field(&table, "z", ValueType::Vec3)?,
         )))
+    }
+}
+
+impl IntoLua for LVec3 {
+    fn into_lua(self, lua: &Lua) -> LuaResult<Value> {
+        let vector = self.0;
+        let fields = [("x", vector.x), ("y", vector.y), ("z", vector.z)];
+        new_value_table(lua, ValueType::Vec3, &fields).map(Value::Table)
+    }
+}
+
+/// A rotation from a `ggez.Quat` value, normalized: glam expects unit quaternions, and scripts
+/// building one with `Quat.new` or combining many can be slightly off.
+pub struct LQuat(pub Quat);
+
+impl FromLua for LQuat {
+    fn from_lua(value: Value, lua: &Lua) -> LuaResult<Self> {
+        let table = checked_value_table(value, lua, ValueType::Quat)?;
+        let rotation = Quat::from_xyzw(
+            read_value_field(&table, "x", ValueType::Quat)?,
+            read_value_field(&table, "y", ValueType::Quat)?,
+            read_value_field(&table, "z", ValueType::Quat)?,
+            read_value_field(&table, "w", ValueType::Quat)?,
+        );
+        // `normalize` of a zero (or non-finite) quaternion would give NaNs.
+        if !rotation.is_finite() || rotation.length_squared() == 0.0 {
+            return Err(mlua::Error::runtime(format!(
+                "a Quat must be finite and non-zero, got {rotation}"
+            )));
+        }
+        Ok(LQuat(rotation.normalize()))
     }
 }
 
@@ -78,6 +109,72 @@ mod tests {
             .unwrap()
             .0;
         assert_eq!(vector, Vec3::new(1.0, 2.0, 3.0));
+    }
+
+    #[test]
+    fn quat_math_matches_glam() {
+        let lua = lua_with_value_types();
+        let from_euler = lua
+            .load("return ggez.Quat.from_euler(0.3, -0.7, 1.1)")
+            .eval::<LQuat>()
+            .unwrap()
+            .0;
+        let expected = Quat::from_euler(ggez::glam::EulerRot::YXZ, 0.3, -0.7, 1.1);
+        assert!(from_euler.abs_diff_eq(expected, 1e-5), "{from_euler}");
+
+        let axis_angle = lua
+            .load("return ggez.Quat.from_axis_angle(ggez.Vec3.new(0, 2, 0), 1.2)")
+            .eval::<LQuat>()
+            .unwrap()
+            .0;
+        assert!(axis_angle.abs_diff_eq(Quat::from_rotation_y(1.2), 1e-5));
+
+        let (rotated_x, rotated_y, rotated_z): (f32, f32, f32) = lua
+            .load(
+                "local rotated = ggez.Quat.from_euler(0.3, -0.7, 1.1):rotate(ggez.Vec3.new(1, 2, 3)) \
+                 return rotated.x, rotated.y, rotated.z",
+            )
+            .eval()
+            .unwrap();
+        let expected = expected * Vec3::new(1.0, 2.0, 3.0);
+        assert!(Vec3::new(rotated_x, rotated_y, rotated_z).abs_diff_eq(expected, 1e-4));
+
+        let halfway = lua
+            .load(
+                "return ggez.Quat.identity():slerp(ggez.Quat.from_axis_angle(ggez.Vec3.new(1, 0, 0), 2), 0.5)",
+            )
+            .eval::<LQuat>()
+            .unwrap()
+            .0;
+        assert!(halfway.abs_diff_eq(Quat::from_rotation_x(1.0), 1e-5));
+
+        let undone = lua
+            .load("local rotation = ggez.Quat.from_euler(1, 2, 3) return rotation * rotation:inverse()")
+            .eval::<LQuat>()
+            .unwrap()
+            .0;
+        assert!(undone.abs_diff_eq(Quat::IDENTITY, 1e-5));
+    }
+
+    #[test]
+    fn quats_are_normalized_and_zero_is_rejected() {
+        let lua = lua_with_value_types();
+        let rotation = lua
+            .load("return ggez.Quat.new(0, 0, 0, 2)")
+            .eval::<LQuat>()
+            .unwrap()
+            .0;
+        assert_eq!(rotation, Quat::IDENTITY);
+        assert!(
+            lua.load("return ggez.Quat.new(0, 0, 0, 0)")
+                .eval::<LQuat>()
+                .is_err()
+        );
+        assert!(
+            lua.load("return ggez.Quat.from_axis_angle(ggez.Vec3.new(0, 0, 0), 1)")
+                .eval::<LQuat>()
+                .is_err()
+        );
     }
 
     #[test]

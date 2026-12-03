@@ -134,11 +134,10 @@ param)` method
 - [*] P1 `set_scissor_rect(rect)` / `scissor_rect()` / `set_default_scissor_rect()`
 - [*] P1 `set_blend_mode(name)` / `blend_mode()`: CamelCase names (`"Alpha"`, `"Add"`, ...)
 - [*] P1 `set_sampler("Nearest" | "Linear")` / `set_default_sampler()`
-- [ ] P1 `draw_textured_mesh(mesh, image, param)`. Unblocked (PLAN Phase 1 step 8 done
-      2026-12-03); bind with the 3D bindings.
+- [*] P1 `draw_textured_mesh(mesh, image, param?)`
 - [ ] P2 `draw` for `InstanceArray` and `Quad`. Deferred with section 14.
-- [ ] P2 `set_projection` / `mul_projection` / `projection`. Deferred: needs the matrix value
-      type the 3D bindings define.
+- [ ] P2 `set_projection` / `mul_projection` / `projection`. Deferred: needs a Mat4 value
+      type (not part of the 3D bindings yet).
 - [ ] P2 `set_shader(shader)` / `set_default_shader()` / text shader variants. Deferred with
       section 15.
 - [ ] P2 `draw_instanced_mesh(mesh, instances, param)`. Deferred with section 14.
@@ -152,14 +151,15 @@ param)` method
 - [*] P1 `src` (Rect in UV space; see `image:uv_rect`), `z`
 - [*] P1 `dest_rect`: ggez's meaning (x/y position, w/h _scale_); errors if combined with
   `x`/`y`/`dest`/`scale`
-- [ ] P2 `transform` (matrix). Deferred: needs the matrix value type from the 3D bindings.
+- [ ] P2 `transform` (matrix). Deferred: needs a Mat4 value type (not part of the 3D bindings yet).
 
 ## 10. Value types (`values/`)
 
-- [*] P0 Value types `ggez.Vec2`, `ggez.Vec3`, `ggez.Rect`, `ggez.Color`: tables with a read-only,
-  lez-owned metatable (`values/value_types.luau` for the methods, `values/value_types.rs` for
-  the Rust side). Bindings accept only values made with `new` or `from`; plain tables are an
-  error naming both. Returned values (`scissor_rect`, `bounding_box`, ...) get the metatable.
+- [*] P0 Value types `ggez.Vec2`, `ggez.Vec3`, `ggez.Rect`, `ggez.Color`, `ggez.Quat`,
+  `ggez.Camera3d`: tables with a read-only, lez-owned metatable (`values/value_types.luau` for
+  the methods, `values/value_types.rs` for the Rust side). Bindings accept only values made with
+  `new` or `from`; plain tables are an error naming both. Returned values (`scissor_rect`,
+  `bounding_box`, ...) get the metatable.
   - `new(...)` checks every component; `from(table)` converts a plain table (from
     `json_decode` or other code). JSON encoding writes only the fields.
   - `__eq`, `__tostring`; no `__metatable` lock, because `table.clone` (the way to copy) errors
@@ -172,6 +172,12 @@ param)` method
 - [*] P1 `Color`: `from_rgba` (0..255), `to_rgba` (rounded, unlike ggez's truncation, so it
   round-trips), `from_hex`, named colors `WHITE`, `BLACK`, `RED`, `GREEN`, `BLUE`, `CYAN`,
   `MAGENTA`, `YELLOW` (read-only)
+- [*] P1 `Quat`: `identity`, `from_axis_angle`, `from_euler` (YXZ, like glam), `length`, `dot`,
+  `normalized`, `inverse`, `rotate(vec3)`, `slerp`, `*` (combine). Normalized when passed to
+  ggez; an all-zero Quat is an error.
+- [*] P1 `Camera3d`: `position` (Vec3), `yaw`, `pitch`, `fovy`, `znear`, `zfar`; `forward`,
+  `right`, `look_at` (changes the camera). No aspect field: `canvas3d:set_camera` takes it
+  from the canvas.
 - [ ] P2 `Rect`: `overlaps_circle`, `translate`, `move_to`, `scale`, `rotate`. Deferred: add when a
   game needs them (in `value_types.luau`).
 - [*] P0 `DrawMode`: `"fill"`, `"line"`, or a stroke width number
@@ -266,12 +272,34 @@ dynamic-uniform design.
 
 ## 19. Later phases (see PLAN.md)
 
-- [ ] 3D bindings behind lez's `3d` feature (Phase 0 item 11, after the Phase 1 consolidation)
 - [ ] `ctx.touch` and `touch_event(ctx, touch)` (Phase 2)
 - [ ] `ctx.motion` (Phase 3)
 - [ ] Window methods on embedded hosts return a Lua error (Phase 1, `SurfaceHost`)
 
-## 20. Skipped modules
+## 20. 3D (`3d` feature, on by default with `gltf` and `obj`)
+
+- [*] P1 `ctx.graphics:new_canvas3d(clear_color?)`, `new_image_canvas3d(image, clear_color?)`
+- [*] P1 Canvas3d `draw(drawable, param?)` (Mesh3d, Model, or a table with
+  `draw(self, canvas3d, param)`), `set_camera(camera)`, `finish(ctx)`
+- [*] P1 Canvas3d `set_alpha_mode("Opaque" | "Discard", cutoff? | "Blend", blend_mode?)`,
+  `alpha_mode()`, sampler and scissor methods
+- [*] P1 DrawParam3d (optional table, unknown keys error): `position`, `rotation` (Quat),
+  `scale` (number or Vec3), `pivot`, `offset`, `color`
+- [*] P1 `new_cube(size, image?)`, `new_pyramid(base_size, height, image?, invert?)`,
+  `new_plane(size, image?, invert?)`, Mesh3d `bounding_box()`
+- [*] P1 `load_model(path, image?)` (glTF/OBJ), Model `bounding_box()`
+- [ ] P2 `InstanceArray3d`. Deferred: bind together with the 2D InstanceArray (section 14).
+- [ ] P2 MSAA and screen-image 3D canvases (`from_msaa`, `from_screen_image`). Deferred: the
+  window canvas already uses the window's MSAA.
+- [ ] P2 `set_projection` / raw matrices and DrawParam3d `transform`. Deferred: needs a Mat4
+  value type.
+- [ ] P2 Custom 3D shaders. Deferred with section 15.
+- [ ] P2 Mesh3d from raw vertices (`Mesh3dBuilder::from_data`). Deferred: designed with the 2D
+  `MeshBuilder` (section 12).
+- [ ] Skip: `set_sort_by` (takes a `fn` pointer), `Model::from_bytes`, mesh/model fields
+  (`vertices`, `indices`)
+
+## 21. Skipped modules
 
 - `coroutine` module: Luau has its own coroutines
 - `vfs`: internal

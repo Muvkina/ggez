@@ -1,4 +1,5 @@
-//! 2D graphics: the `ctx.graphics` constructors, canvases, images, meshes and text.
+//! Graphics: the `ctx.graphics` constructors, canvases, images, meshes and text, and with the
+//! `3d` feature 3D canvases, meshes and models.
 
 mod canvas;
 mod drawable;
@@ -7,9 +8,13 @@ mod mesh;
 mod text;
 
 pub use canvas::LCanvas;
+#[cfg(feature = "3d")]
+pub use canvas::LCanvas3d;
 pub(crate) use image::check_sample_count;
 pub use image::{LImage, LScreenImage};
 pub use mesh::LMesh;
+#[cfg(feature = "3d")]
+pub use mesh::{LMesh3d, LModel};
 pub use text::LText;
 
 use ggez::Context;
@@ -27,6 +32,11 @@ impl UserData for GraphicsApi {
         canvas::add_graphics_methods(methods);
         mesh::add_graphics_methods(methods);
         text::add_graphics_methods(methods);
+        #[cfg(feature = "3d")]
+        {
+            canvas::add_graphics_methods_3d(methods);
+            mesh::add_graphics_methods_3d(methods);
+        }
     }
 }
 
