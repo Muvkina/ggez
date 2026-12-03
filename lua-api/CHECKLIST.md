@@ -162,10 +162,19 @@ param)` method
 - [*] P0 `Vec2 { x, y }`, `Vec3 { x, y, z? }`, `Rect { x, y, w, h }`
 - [*] P0 `DrawMode`: `"fill"`, `"line"`, or a stroke width number
 - [*] P1 `ggez.json_encode(value, pretty?)` / `ggez.json_decode(text)`
-- [ ] P1 Rect helpers (`contains`, `overlaps`, `center`, ...). Deferred: a question of a Luau
-      standard library (plain Luau modules via `require`) rather than bindings; decide once
-      `require` has been used for a while.
-- [ ] P1 `Color` helpers: `from_rgba_u32`, `to_rgba`. Deferred with the Rect helpers.
+- [ ] P1 **Strict value types with methods** (decided and confirmed 2026-12-02; not implemented yet).
+      Applies to every value type alike (Vec2, Vec3, Rect, Color):
+  - Constructed only through `ggez.Vec2.new(x, y)`, `ggez.Rect.new(x, y, w, h)`, ... which
+    attach a read-only, lez-owned metatable with the methods (`rect:contains(point)`,
+    `rect:overlaps(other)`, `color:to_rgba()`, ...), plus `__eq` and `__tostring`. No
+    `__metatable` lock: Luau's `table.clone` errors on locked tables, and it's the way to copy.
+  - `ggez.<Type>.from(table)` checks a plain table (from `json_decode`, other code) and returns
+    a new value. JSON encoding writes only the fields, so saving needs nothing extra.
+  - Bindings check the metatable at runtime and reject plain tables with an error naming
+    `new`/`from`; every binding that returns a value type attaches the metatable (in `IntoLua`).
+  - `lez.d.luau` declares the methods in each type, so luau-lsp rejects plain literals in
+    `--!strict` scripts. The CLAUDE.md "one table form" rule and the examples change with it.
+  - The named colors (`ggez.Color.RED`) become values with the metatable.
 - [ ] P2 `LinearColor`. Deferred: niche.
 
 ## 11. Image (`ctx.graphics`)

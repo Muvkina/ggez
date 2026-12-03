@@ -40,6 +40,8 @@ wgpu = "30"
 glyph_brush = "0.7"
 # Pinned exactly: 0.31 is in beta, and a new beta may change the API. Move to 0.31.0 stable when released.
 winit = { version = "=0.31.0-beta.4", features = ["serde"] }
+# `Instant` that works in browsers (std's panics there); already a dependency of winit.
+web-time = "1.1"
 image = { version = "0.25", default-features = false, features = [
     "png",
     "webp",
@@ -63,7 +65,6 @@ mint.workspace = true
 gilrs = { version = "0.11", optional = true }
 approx = "0.5"
 bytemuck = { version = "1.12", features = ["derive"] }
-pollster = "1.0"
 crevice = { version = "0.21", features = ["glam"] }
 ordered-float = "5"
 percent-encoding = { version = "2.3.0", optional = true }
@@ -73,6 +74,14 @@ gltf = { version = "1.2.0", optional = true, default-features = false, features 
 ] }
 obj-rs = { version = "0.7.1", optional = true }
 num-traits = "0.2"
+
+# Natively, waits for the async GPU setup, which finishes immediately there.
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+pollster = "1.0"
+
+# In browsers, runs the async GPU setup on the page's event loop; already a dependency of wgpu.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+wasm-bindgen-futures = "0.4"
 
 [dev-dependencies]
 jiff = "1.0"

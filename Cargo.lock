@@ -996,6 +996,8 @@ dependencies = [
  "rodio",
  "serde",
  "toml",
+ "wasm-bindgen-futures",
+ "web-time",
  "wgpu",
  "winit",
  "zip",

@@ -99,12 +99,14 @@ pub struct GraphicsContext {
 }
 
 impl GraphicsContext {
-    /// Creates the window and the graphics context. winit only allows creating windows while
-    /// its event loop runs, so this is called from `ApplicationHandler::can_create_surfaces`
-    /// (`event::run` does that for you).
-    pub fn new(
-        game_id: &str,
-        event_loop: &dyn ActiveEventLoop,
+    /// Creates the graphics context for a window made with
+    /// [`create_window`](Self::create_window).
+    ///
+    /// It's async because browsers only hand out the GPU asynchronously. Natively the future
+    /// finishes right away; `event::run` and `ContextBuilder::build` wait for it with
+    /// `pollster::block_on`.
+    pub async fn new(
+        window: Arc<dyn Window>,
         conf: &Conf,
         filesystem: &Filesystem,
     ) -> GameResult<Self> {
@@ -117,12 +119,13 @@ impl GraphicsContext {
 
         if conf.backend == Backend::All {
             match Self::new_from_instance(
-                game_id,
                 new_instance(wgpu::Backends::PRIMARY),
-                event_loop,
+                window.clone(),
                 conf,
                 filesystem,
-            ) {
+            )
+            .await
+            {
                 Ok(o) => Ok(o),
                 Err(GameError::GraphicsInitializationError) => {
                     println!(
@@ -133,12 +136,12 @@ impl GraphicsContext {
                     );
 
                     Self::new_from_instance(
-                        game_id,
                         new_instance(wgpu::Backends::SECONDARY),
-                        event_loop,
+                        window,
                         conf,
                         filesystem,
                     )
+                    .await
                 }
                 Err(e) => Err(e),
             }
@@ -153,8 +156,71 @@ impl GraphicsContext {
                 Backend::BrowserWebGpu => wgpu::Backends::BROWSER_WEBGPU,
             });
 
-            Self::new_from_instance(game_id, instance, event_loop, conf, filesystem)
+            Self::new_from_instance(instance, window, conf, filesystem).await
         }
+    }
+
+    /// Creates the game's window from `conf`. winit only allows creating windows while its
+    /// event loop runs, so this is called from `ApplicationHandler::can_create_surfaces`
+    /// (`event::run` does that for you); [`new`](Self::new) then sets up the GPU for it.
+    pub fn create_window(
+        game_id: &str,
+        event_loop: &dyn ActiveEventLoop,
+        conf: &Conf,
+        filesystem: &Filesystem,
+    ) -> GameResult<Arc<dyn Window>> {
+        let mut window_builder = WindowAttributes::default()
+            .with_title(conf.window_setup.title.clone())
+            .with_surface_size(conf.window_mode.actual_size()?)
+            .with_resizable(conf.window_mode.resizable)
+            .with_visible(conf.window_mode.visible)
+            .with_transparent(conf.window_mode.transparent);
+
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "dragonfly",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd"
+        ))]
+        {
+            // winit 0.31 takes one platform attribute object, so pick the backend that's
+            // actually running (a Linux build supports both).
+            use winit::platform::{
+                wayland::{ActiveEventLoopExtWayland, WindowAttributesWayland},
+                x11::{ActiveEventLoopExtX11, WindowAttributesX11},
+            };
+            if event_loop.is_x11() {
+                window_builder = window_builder.with_platform_attributes(Box::new(
+                    WindowAttributesX11::default().with_name(game_id, game_id),
+                ));
+            } else if event_loop.is_wayland() {
+                window_builder = window_builder.with_platform_attributes(Box::new(
+                    WindowAttributesWayland::default().with_name(game_id, game_id),
+                ));
+            }
+        }
+        // Only the Linux window attributes above use the game id.
+        let _ = game_id;
+
+        #[cfg(target_os = "windows")]
+        {
+            use winit::platform::windows::WindowAttributesWindows;
+            window_builder = window_builder.with_platform_attributes(Box::new(
+                WindowAttributesWindows::default()
+                    .with_drag_and_drop(false)
+                    .with_clip_children(false),
+            ));
+        }
+
+        window_builder = if !conf.window_setup.icon.is_empty() {
+            let icon = load_icon(conf.window_setup.icon.as_ref(), filesystem)?;
+            window_builder.with_window_icon(Some(icon))
+        } else {
+            window_builder
+        };
+
+        Ok(Arc::from(event_loop.create_window(window_builder)?))
     }
 
     fn bind_group(
@@ -199,81 +265,32 @@ impl GraphicsContext {
         (bind_group, layout)
     }
 
-    pub(crate) fn new_from_instance(
-        #[allow(unused_variables)] game_id: &str,
+    async fn new_from_instance(
         instance: wgpu::Instance,
-        event_loop: &dyn ActiveEventLoop,
+        window: Arc<dyn Window>,
         conf: &Conf,
         filesystem: &Filesystem,
     ) -> GameResult<Self> {
-        let mut window_builder = WindowAttributes::default()
-            .with_title(conf.window_setup.title.clone())
-            .with_surface_size(conf.window_mode.actual_size()?)
-            .with_resizable(conf.window_mode.resizable)
-            .with_visible(conf.window_mode.visible)
-            .with_transparent(conf.window_mode.transparent);
-
-        #[cfg(any(
-            target_os = "linux",
-            target_os = "dragonfly",
-            target_os = "freebsd",
-            target_os = "netbsd",
-            target_os = "openbsd"
-        ))]
-        {
-            // winit 0.31 takes one platform attribute object, so pick the backend that's
-            // actually running (a Linux build supports both).
-            use winit::platform::{
-                wayland::{ActiveEventLoopExtWayland, WindowAttributesWayland},
-                x11::{ActiveEventLoopExtX11, WindowAttributesX11},
-            };
-            if event_loop.is_x11() {
-                window_builder = window_builder.with_platform_attributes(Box::new(
-                    WindowAttributesX11::default().with_name(game_id, game_id),
-                ));
-            } else if event_loop.is_wayland() {
-                window_builder = window_builder.with_platform_attributes(Box::new(
-                    WindowAttributesWayland::default().with_name(game_id, game_id),
-                ));
-            }
-        }
-
-        #[cfg(target_os = "windows")]
-        {
-            use winit::platform::windows::WindowAttributesWindows;
-            window_builder = window_builder.with_platform_attributes(Box::new(
-                WindowAttributesWindows::default()
-                    .with_drag_and_drop(false)
-                    .with_clip_children(false),
-            ));
-        }
-
-        window_builder = if !conf.window_setup.icon.is_empty() {
-            let icon = load_icon(conf.window_setup.icon.as_ref(), filesystem)?;
-            window_builder.with_window_icon(Some(icon))
-        } else {
-            window_builder
-        };
-
-        let window: Arc<dyn Window> = Arc::from(event_loop.create_window(window_builder)?);
         let surface = instance
             .create_surface(window.clone())
             .map_err(|_| GameError::GraphicsInitializationError)?;
 
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            force_fallback_adapter: false,
-            compatible_surface: Some(&surface),
-            apply_limit_buckets: false,
-        }))
-        .or(Err(GameError::GraphicsInitializationError))?;
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                force_fallback_adapter: false,
+                compatible_surface: Some(&surface),
+                apply_limit_buckets: false,
+            })
+            .await
+            .or(Err(GameError::GraphicsInitializationError))?;
 
         // One instance is 96 bytes, and we allow 1 million of them, for a total of 96MB (default being 128MB).
         const MAX_INSTANCES: u64 = 1_000_000;
         const INSTANCE_BUFFER_SIZE: u64 = 96 * MAX_INSTANCES;
 
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
                 required_limits: wgpu::Limits {
                     // 1st: DrawParams
                     // 2nd: Texture + Sampler
@@ -288,8 +305,15 @@ impl GraphicsContext {
                     ..wgpu::Limits::downlevel_webgl2_defaults()
                 },
                 ..wgpu::DeviceDescriptor::default()
-            }))?;
+            })
+            .await?;
 
+        // In browsers wgpu's types aren't `Send`/`Sync` (WebGPU objects belong to the page's one
+        // thread). The `Arc` is still correct there; it's only never shared across threads.
+        #[cfg_attr(
+            all(target_arch = "wasm32", target_os = "unknown"),
+            allow(clippy::arc_with_non_send_sync)
+        )]
         let wgpu = Arc::new(WgpuContext {
             instance,
             device,

@@ -221,19 +221,18 @@ impl fmt::Debug for Context {
 }
 
 impl Context {
-    /// Tries to create a new Context using settings from the given [`Conf`](../conf/struct.Conf.html) object.
-    /// Usually called by [`ContextBuilder::build()`](struct.ContextBuilder.html#method.build).
-    fn from_conf(
-        game_id: &str,
+    /// Tries to create a new Context for `window` using settings from the given
+    /// [`Conf`](../conf/struct.Conf.html) object. Usually called by
+    /// [`ContextBuilder::build_async()`](struct.ContextBuilder.html#method.build_async).
+    async fn from_conf(
         conf: conf::Conf,
         fs: Filesystem,
-        event_loop: &dyn ActiveEventLoop,
+        window: Arc<dyn Window>,
     ) -> GameResult<Context> {
+        let graphics_context = graphics::context::GraphicsContext::new(window, &conf, &fs).await?;
         #[cfg(feature = "audio")]
         let audio_context = audio::AudioContext::new(&fs)?;
         let timer_context = timer::TimeContext::new();
-        let graphics_context =
-            graphics::context::GraphicsContext::new(game_id, event_loop, &conf, &fs)?;
 
         let ctx = Context {
             fs,
@@ -256,8 +255,11 @@ impl Context {
 }
 
 use std::borrow::Cow;
+use std::future::Future;
 use std::path;
+use std::sync::Arc;
 use winit::event_loop::ActiveEventLoop;
+use winit::window::Window;
 
 /// A builder object for creating a [`Context`](struct.Context.html).
 #[derive(Debug, Clone, PartialEq)]
@@ -380,33 +382,60 @@ impl ContextBuilder {
         self
     }
 
-    /// Builds a `Context`, creating its window.
+    /// Builds a `Context`, creating its window. Native only; in a browser use
+    /// [`build_async`](Self::build_async), since the GPU is only available asynchronously there.
     ///
     /// winit only allows creating windows while its event loop runs, so this needs the
     /// running loop: call it from `ApplicationHandler::can_create_surfaces`. Most games don't
     /// call it at all; [`event::run`](crate::event::run) does.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn build(self, event_loop: &dyn ActiveEventLoop) -> GameResult<Context> {
-        let (game_id, config, fs) = self.prepare()?;
-        Context::from_conf(&game_id, config, fs, event_loop)
+        pollster::block_on(self.build_async(event_loop))
     }
 
-    /// Builds a custom context type with `from_conf`, which receives the running event loop
-    /// (for creating the window), the game id, the configuration and the filesystem. Use it with
-    /// [`event::run_custom`](crate::event::run_custom).
-    pub fn custom_build<C>(
+    /// Creates the window right away (winit needs the running `event_loop` for that), and
+    /// returns a future that sets up the GPU and finishes the `Context`. This works everywhere,
+    /// including browsers; [`event::run`](crate::event::run) uses it. Natively the future
+    /// finishes immediately.
+    pub fn build_async(
         self,
         event_loop: &dyn ActiveEventLoop,
-        from_conf: impl FnOnce(&dyn ActiveEventLoop, String, conf::Conf, Filesystem) -> GameResult<C>,
-    ) -> GameResult<C>
+    ) -> impl Future<Output = GameResult<Context>> + 'static {
+        self.custom_build(event_loop, |window, _game_id, conf, fs| {
+            Context::from_conf(conf, fs, window)
+        })
+    }
+
+    /// Like [`build_async`](Self::build_async), for a custom context type: creates the window,
+    /// then `from_conf` receives it with the game id, the configuration and the filesystem, and
+    /// returns a future creating the context (usually awaiting
+    /// [`GraphicsContext::new`](crate::graphics::GraphicsContext::new)). Use it with
+    /// [`event::run_custom`](crate::event::run_custom).
+    pub fn custom_build<C, MakeContextFuture>(
+        self,
+        event_loop: &dyn ActiveEventLoop,
+        from_conf: impl FnOnce(Arc<dyn Window>, String, conf::Conf, Filesystem) -> MakeContextFuture
+            + 'static,
+    ) -> impl Future<Output = GameResult<C>> + 'static
     where
         C: HasMut<ContextFields>
             + HasMut<timer::TimeContext>
             + HasMut<input::keyboard::KeyboardContext>
             + HasMut<input::mouse::MouseContext>
             + HasMut<GamepadContext>,
+        MakeContextFuture: Future<Output = GameResult<C>> + 'static,
     {
-        let (game_id, config, fs) = self.prepare()?;
-        from_conf(event_loop, game_id, config, fs)
+        // The window is made now, while `event_loop` is borrowed; only the rest waits.
+        let prepared = self.prepare().and_then(|(game_id, conf, fs)| {
+            let window = graphics::context::GraphicsContext::create_window(
+                &game_id, event_loop, &conf, &fs,
+            )?;
+            Ok((window, game_id, conf, fs))
+        });
+        async move {
+            let (window, game_id, conf, fs) = prepared?;
+            from_conf(window, game_id, conf, fs).await
+        }
     }
 
     /// Sets up the filesystem and reads the configuration: everything `build` and

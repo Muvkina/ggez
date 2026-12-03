@@ -11,7 +11,9 @@
 //! example](https://github.com/ggez/ggez/blob/master/examples/eventloop.rs).
 
 use std::cell::RefCell;
+use std::future::Future;
 use std::marker::PhantomData;
+use std::pin::Pin;
 use std::rc::Rc;
 use winit::{
     dpi,
@@ -304,20 +306,25 @@ where
 /// }
 /// ```
 ///
-/// Errors from creating the context or the state are returned from `run`. It does not try to
-/// do any framerate limiting; see the [`timer`](../timer/index.html) module for that.
+/// Errors from creating the context or the state are returned from `run`, except in a
+/// browser: there `run` returns as soon as the game is set up to start (the browser runs the
+/// event loop), and startup errors are logged instead. It does not try to do any framerate
+/// limiting; see the [`timer`](../timer/index.html) module for that.
 pub fn run<S, F>(builder: ContextBuilder, make_state: F) -> GameResult
 where
     S: EventHandler<Context, GameError> + 'static,
     F: FnOnce(&mut Context) -> GameResult<S> + 'static,
 {
-    run_custom(move |event_loop| builder.build(event_loop), make_state)
+    run_custom(
+        move |event_loop| builder.build_async(event_loop),
+        make_state,
+    )
 }
 
 /// Like [`run`], for a custom context type (see `examples/custom_context.rs`): `make_context`
-/// creates the context once the event loop has started, usually with
-/// [`ContextBuilder::custom_build`].
-pub fn run_custom<S, C, E, MakeContext, MakeState>(
+/// creates the window once the event loop has started and returns a future that finishes the
+/// context, usually with [`ContextBuilder::custom_build`].
+pub fn run_custom<S, C, E, MakeContext, MakeContextFuture, MakeState>(
     make_context: MakeContext,
     make_state: MakeState,
 ) -> GameResult
@@ -331,7 +338,8 @@ where
         + HasMut<input::mouse::MouseContext>
         + HasMut<GamepadContext>
         + HasMut<crate::timer::TimeContext>,
-    MakeContext: FnOnce(&dyn ActiveEventLoop) -> GameResult<C> + 'static,
+    MakeContext: FnOnce(&dyn ActiveEventLoop) -> MakeContextFuture + 'static,
+    MakeContextFuture: Future<Output = GameResult<C>> + 'static,
     MakeState: FnOnce(&mut C) -> GameResult<S> + 'static,
 {
     let event_loop = EventLoop::new()?;
@@ -340,9 +348,12 @@ where
     let startup_error = Rc::new(RefCell::new(None));
     let app = GgezApplicationHandler {
         startup: Some(Startup {
-            make_context: Box::new(make_context),
+            make_context: Box::new(move |event_loop| Box::pin(make_context(event_loop))),
             make_state: Box::new(make_state),
         }),
+        waiting_for_context: None,
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        finished_context: Rc::new(RefCell::new(None)),
         game: None,
         startup_error: Rc::clone(&startup_error),
     };
@@ -355,8 +366,10 @@ where
     }
 }
 
-/// Creates the context once the event loop allows creating a window.
-type MakeContextFn<C> = Box<dyn FnOnce(&dyn ActiveEventLoop) -> GameResult<C>>;
+/// Sets up the GPU and finishes the context, after the window exists.
+type ContextFuture<C> = Pin<Box<dyn Future<Output = GameResult<C>>>>;
+/// Creates the window once the event loop allows it, and returns the rest as a future.
+type MakeContextFn<C> = Box<dyn FnOnce(&dyn ActiveEventLoop) -> ContextFuture<C>>;
 /// Creates the game state from the new context.
 type MakeStateFn<S, C> = Box<dyn FnOnce(&mut C) -> GameResult<S>>;
 
@@ -366,7 +379,9 @@ struct Startup<S, C> {
     make_state: MakeStateFn<S, C>,
 }
 
-/// The winit handler: starting until the first `can_create_surfaces`, running after.
+/// The winit handler. It goes through three stages: `startup` until the first
+/// `can_create_surfaces`, which creates the window; `waiting_for_context` while the GPU is set up
+/// (immediate natively, asynchronous in browsers); then `game`.
 struct GgezApplicationHandler<S, C, E>
 where
     S: EventHandler<C, E> + 'static,
@@ -380,9 +395,57 @@ where
         + HasMut<crate::timer::TimeContext>,
 {
     startup: Option<Startup<S, C>>,
+    /// Creates the game state once the context is finished.
+    waiting_for_context: Option<MakeStateFn<S, C>>,
+    /// In browsers, the context future runs on the page's event loop and leaves its result here,
+    /// then wakes winit (`proxy_wake_up`). Everything is on the one main thread, so `Rc` is fine.
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    finished_context: Rc<RefCell<Option<GameResult<C>>>>,
     game: Option<RunningGame<S, C, E>>,
     /// An error from creating the context or the state, returned from `run`.
     startup_error: Rc<RefCell<Option<GameError>>>,
+}
+
+impl<S, C, E> GgezApplicationHandler<S, C, E>
+where
+    S: EventHandler<C, E> + 'static,
+    E: std::fmt::Debug,
+    C: 'static
+        + HasMut<ContextFields>
+        + HasMut<GraphicsContext>
+        + HasMut<input::keyboard::KeyboardContext>
+        + HasMut<input::mouse::MouseContext>
+        + HasMut<GamepadContext>
+        + HasMut<crate::timer::TimeContext>,
+{
+    /// Creates the game state once the context is finished, and starts running frames.
+    fn finish_startup(&mut self, event_loop: &dyn ActiveEventLoop, context_result: GameResult<C>) {
+        let Some(make_state) = self.waiting_for_context.take() else {
+            return;
+        };
+        let started = context_result.and_then(|mut ctx| {
+            let state = make_state(&mut ctx)?;
+            Ok((ctx, state))
+        });
+        match started {
+            Ok((ctx, state)) => {
+                self.game = Some(RunningGame {
+                    ctx,
+                    state,
+                    suspended: false,
+                    _p: PhantomData,
+                });
+                // Run frames continuously from now on (winit's default waits for events).
+                event_loop.set_control_flow(ControlFlow::Poll);
+            }
+            Err(error) => {
+                // In a browser `run` has already returned, so the log is the only report.
+                error!("Could not start the game: {error}");
+                *self.startup_error.borrow_mut() = Some(error);
+                event_loop.exit();
+            }
+        }
+    }
 }
 
 impl<S, C, E> ApplicationHandler for GgezApplicationHandler<S, C, E>
@@ -406,25 +469,32 @@ where
             }
             return;
         };
-        let started = (startup.make_context)(event_loop).and_then(|mut ctx| {
-            let state = (startup.make_state)(&mut ctx)?;
-            Ok((ctx, state))
-        });
-        match started {
-            Ok((ctx, state)) => {
-                self.game = Some(RunningGame {
-                    ctx,
-                    state,
-                    suspended: false,
-                    _p: PhantomData,
-                });
-                // Run frames continuously from now on (winit's default waits for events).
-                event_loop.set_control_flow(ControlFlow::Poll);
-            }
-            Err(error) => {
-                *self.startup_error.borrow_mut() = Some(error);
-                event_loop.exit();
-            }
+        let context_future = (startup.make_context)(event_loop);
+        self.waiting_for_context = Some(startup.make_state);
+
+        // Natively the future is already finished when polled, so this doesn't block. Finishing
+        // here, rather than through `wake_up` as in browsers, matters: winit notes that Windows
+        // can drop wake-ups, and the game would then never start.
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        self.finish_startup(event_loop, pollster::block_on(context_future));
+
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        {
+            let finished_context = Rc::clone(&self.finished_context);
+            let proxy = event_loop.create_proxy();
+            wasm_bindgen_futures::spawn_local(async move {
+                let context_result = context_future.await;
+                *finished_context.borrow_mut() = Some(context_result);
+                proxy.wake_up();
+            });
+        }
+    }
+
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    fn proxy_wake_up(&mut self, event_loop: &dyn ActiveEventLoop) {
+        let context_result = self.finished_context.borrow_mut().take();
+        if let Some(context_result) = context_result {
+            self.finish_startup(event_loop, context_result);
         }
     }
 

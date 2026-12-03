@@ -20,11 +20,17 @@
     `event::run(ctx, event_loop, state)`. The window and `Context` are created when the event
     loop starts, then the function creates the game state. Errors from either are returned from
     `run`.
-  - `ContextBuilder::build` and `custom_build` take the running `&dyn ActiveEventLoop`; call them
-    from `ApplicationHandler::can_create_surfaces` in a hand-written event loop
-    (see `examples/eventloop.rs`).
-  - `GraphicsContext::new` takes `&dyn ActiveEventLoop`, and `GraphicsContext::window()` returns
-    `&dyn Window`.
+  - `ContextBuilder::build` takes the running `&dyn ActiveEventLoop`; call it from
+    `ApplicationHandler::can_create_surfaces` in a hand-written event loop
+    (see `examples/eventloop.rs`). It's native only.
+  - Setting up the GPU is async, because browsers only provide it asynchronously:
+    `GraphicsContext::create_window(game_id, event_loop, conf, fs)` creates the window, then
+    `GraphicsContext::new(window, conf, fs)` is an `async fn`. `ContextBuilder::build_async`
+    returns a future for the `Context`. `ContextBuilder::custom_build` creates the window itself
+    and passes it to `from_conf`, which returns a future, and `event::run_custom`'s first function
+    returns a future (see `examples/custom_context.rs`). Natively these futures finish
+    immediately.
+  - `GraphicsContext::window()` returns `&dyn Window`.
   - Input comes from winit's pointer events. Mice and pens drive the mouse callbacks, fingers go
     to `touch_event` (which still emulates the mouse by default).
   - winit's own changes show up in ggez's API: `KeyCode` is `keyboard_types::Code`
@@ -32,6 +38,10 @@
     `Key::Character(" ")`), `ModifiersState::SUPER` is now `META`, and `MouseButton::Other(n)` is
     replaced by `Button6` to `Button32`.
   - `process_device_event` takes `&mut Option<DeviceId>`; the deprecated `process_event` is removed.
+- Browser groundwork: `TimeContext` uses `web_time::Instant` (std's panics in browsers),
+  `timer::sleep` does nothing in a browser, and in a browser `Filesystem::new` starts empty (no
+  game or user folders; resources come from `ContextBuilder::add_zipfile_bytes`). On the web,
+  `event::run` returns right away and logs startup errors instead of returning them.
 - Folders added with `ContextBuilder::add_resource_path` are searched before the default
   resource folders and the user's data/config folders, so a file the game writes can't hide one
   of its resources.

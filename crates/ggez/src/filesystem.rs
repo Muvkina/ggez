@@ -40,9 +40,11 @@ use crate::{
     vfs::{self, OverlayFS, VFS},
     GameError, GameResult,
 };
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use directories::ProjectDirs;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use std::env;
 use std::{
-    env,
     io::{self, Read},
     path,
     sync::{Arc, RwLock},
@@ -137,7 +139,29 @@ impl Filesystem {
         )
     }
 
+    /// Actual implementation of `new`, without generics: in a browser. There's no game folder or
+    /// user folder (`std::fs` and `current_exe` don't work there), so the filesystem starts
+    /// empty and the game's resources come from zip files added from memory
+    /// (`ContextBuilder::add_zipfile_bytes`). Saving files isn't supported in browsers yet (PLAN
+    /// Phase 1 step 7).
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    fn _new(
+        _id: &str,
+        _author: &str,
+        _resources_dir_name: &path::Path,
+        _resources_zip_name: &path::Path,
+    ) -> GameResult<Filesystem> {
+        Ok(Filesystem {
+            vfs: Arc::new(RwLock::new(vfs::OverlayFS::new())),
+            resources_dir: path::PathBuf::new(),
+            zip_dir: path::PathBuf::new(),
+            user_config_dir: path::PathBuf::new(),
+            user_data_dir: path::PathBuf::new(),
+        })
+    }
+
     /// Actual implementation of `new`, without generics.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     fn _new(
         id: &str,
         author: &str,

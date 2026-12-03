@@ -120,15 +120,16 @@ impl event::EventHandler<MyContext> for MainState {
 pub fn main() -> GameResult {
     let cb = ggez::ContextBuilder::new("super_simple", "ggez");
     // `run_custom` calls the first function once winit's event loop allows creating a window,
-    // then the second one to create the game state.
+    // then the second one to create the game state. `custom_build` creates the window, then
+    // runs the async block to finish the context (setting up the GPU is async, for browsers).
     event::run_custom(
         move |event_loop| {
-            cb.custom_build::<MyContext>(
+            cb.custom_build::<MyContext, _>(
                 event_loop,
-                |event_loop, game_id: String, conf: Conf, fs: Filesystem| {
+                |window, _game_id: String, conf: Conf, fs: Filesystem| async move {
                     let timer_context = timer::TimeContext::new();
                     let graphics_context =
-                        graphics::context::GraphicsContext::new(&game_id, event_loop, &conf, &fs)?;
+                        graphics::context::GraphicsContext::new(window, &conf, &fs).await?;
 
                     Ok(MyContext {
                         fs,

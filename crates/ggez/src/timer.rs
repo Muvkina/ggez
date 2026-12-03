@@ -16,6 +16,10 @@
 
 use std::{cmp, f64, thread, time};
 
+// `std::time::Instant::now()` panics in browsers; `web_time::Instant` is the same type as std's on
+// every other platform.
+use web_time::Instant;
+
 use crate::Context;
 
 /// A simple buffer that fills
@@ -86,8 +90,8 @@ where
 /// A structure that contains our time-tracking state.
 #[derive(Debug)]
 pub struct TimeContext {
-    init_instant: time::Instant,
-    last_instant: time::Instant,
+    init_instant: Instant,
+    last_instant: Instant,
     frame_durations: LogBuffer<time::Duration>,
     residual_update_dt: time::Duration,
     frame_count: usize,
@@ -101,8 +105,8 @@ impl TimeContext {
     pub fn new() -> TimeContext {
         let initial_dt = time::Duration::from_millis(16);
         TimeContext {
-            init_instant: time::Instant::now(),
-            last_instant: time::Instant::now(),
+            init_instant: Instant::now(),
+            last_instant: Instant::now(),
             frame_durations: LogBuffer::new(TIME_LOG_FRAMES, initial_dt),
             residual_update_dt: time::Duration::from_secs(0),
             frame_count: 0,
@@ -205,7 +209,7 @@ impl TimeContext {
     /// You only need to call this function if you're writing your
     /// own custom event loop.
     pub fn tick(&mut self) {
-        let now = time::Instant::now();
+        let now = Instant::now();
         let time_since_last = now - self.last_instant;
         self.frame_durations.push(time_since_last);
         self.last_instant = now;
@@ -219,7 +223,7 @@ impl TimeContext {
     /// [`check_update_time`](Self::check_update_time) doesn't try to catch up on it.
     /// `event::run` calls this when frames resume; a custom event loop should do the same.
     pub fn skip_paused_time(&mut self) {
-        self.last_instant = time::Instant::now();
+        self.last_instant = Instant::now();
         self.residual_update_dt = time::Duration::ZERO;
     }
 }
@@ -318,8 +322,14 @@ pub fn remaining_update_time(ctx: &Context) -> time::Duration {
 /// Pauses the current thread for the target duration.
 /// Just calls [`std::thread::sleep()`](https://doc.rust-lang.org/std/thread/fn.sleep.html)
 /// so it's as accurate as that is (which is usually not very).
+///
+/// Does nothing in a browser: the page's only thread can't block (`std::thread::sleep` panics
+/// there), and the browser already limits the frame rate.
 pub fn sleep(duration: time::Duration) {
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     thread::sleep(duration);
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    let _ = duration;
 }
 
 /// Yields the current timeslice to the OS.

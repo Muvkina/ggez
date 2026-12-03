@@ -573,6 +573,8 @@ pub struct ZipFS {
 }
 
 impl ZipFS {
+    // Opens a zip file on disk; browsers have none (`Filesystem::new` only mounts memory zips there).
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn new(filename: &Path) -> GameResult<Self> {
         let f = fs::File::open(filename)?;
         Self::from_reader(Box::new(f), Some(filename.into()))
