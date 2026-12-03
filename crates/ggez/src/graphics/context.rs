@@ -8,9 +8,9 @@ use super::{
     image::{Image, ImageFormat},
     mesh::{Mesh, Vertex},
     sampler::{Sampler, SamplerCache},
-    surface_host::SurfaceHost,
+    surface_host::{safe_area_rect, SurfaceHost},
     text::FontData,
-    MeshData, ScreenImage,
+    MeshData, Rect, ScreenImage,
 };
 use crate::{
     conf::{self, Backend, Conf, FullscreenType, WindowMode},
@@ -541,6 +541,27 @@ impl GraphicsContext {
     ///         If the selected resolution is not supported this function will return an Error.
     pub fn set_drawable_size(&mut self, width: f32, height: f32) -> GameResult {
         self.set_mode(self.window_mode.dimensions(width, height))
+    }
+
+    /// The part of the drawable that nothing covers, in physical pixels relative to its top-left
+    /// corner: on phones and tablets, the area clear of the notch, rounded corners, the home
+    /// indicator and system bars. Keep text and buttons inside it; backgrounds can still fill
+    /// the whole drawable. On desktop it's the whole drawable.
+    ///
+    /// It can change when the device rotates, which also resizes the drawable, so read it again
+    /// in `resize_event` (or every frame; it's cheap). With custom screen coordinates
+    /// (`Canvas::set_screen_coordinates`), scale it from drawable pixels to those coordinates.
+    pub fn safe_area(&self) -> Rect {
+        safe_area_rect(self.host.surface_size(), self.host.safe_area_insets())
+    }
+
+    /// Tells the context which edges of the host app's view are covered (for example from
+    /// `UIView.safeAreaInsets` times the scale factor on iOS), in physical pixels; used by
+    /// [`safe_area`](Self::safe_area). Only for [`SurfaceHost::External`]; a winit window
+    /// reports its own, so this does nothing there.
+    pub fn set_external_safe_area(&mut self, top: u32, left: u32, bottom: u32, right: u32) {
+        self.host
+            .set_external_safe_area(dpi::PhysicalInsets::new(top, left, bottom, right));
     }
 
     /// The number of physical pixels per logical point (for example 2 on a Retina display).

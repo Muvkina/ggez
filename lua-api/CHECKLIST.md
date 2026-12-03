@@ -112,6 +112,7 @@ Deferred until after PLAN Phase 1 step 5: gamepad IDs need a design, and the hos
 ## 7. Window (`ctx.window`)
 
 - [*] P0 `drawable_size()` -> width, height
+- [*] P1 `safe_area()` -> `ggez.Rect` (PLAN Phase 1 step 9; Android still reports the whole drawable)
 - [*] P1 `size()`, `set_title(title)`, `set_resizable(bool)`, `set_drawable_size(width, height)`
 - [*] P1 `set_fullscreen("Windowed" | "True" | "Desktop")`
 - [*] P1 `position()` / `set_position(x, y)` (physical pixels, so they round-trip)

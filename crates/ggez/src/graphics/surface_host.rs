@@ -3,9 +3,12 @@
 
 use std::sync::Arc;
 
-use winit::{dpi::PhysicalSize, window::Window};
+use winit::{
+    dpi::{PhysicalInsets, PhysicalSize},
+    window::Window,
+};
 
-use crate::{GameError, GameResult};
+use crate::{graphics::Rect, GameError, GameResult};
 
 /// The raw-window-handle types, as re-exported by wgpu (so the versions always match).
 pub use wgpu::rwh::{RawDisplayHandle, RawWindowHandle};
@@ -46,6 +49,9 @@ pub struct ExternalSurface {
     display_handle: Option<RawDisplayHandle>,
     size: PhysicalSize<u32>,
     scale_factor: f64,
+    /// The covered edges of the view (notch, home indicator, system bars); set by the host with
+    /// `GraphicsContext::set_external_safe_area`. None at first.
+    safe_area_insets: PhysicalInsets<u32>,
 }
 
 impl ExternalSurface {
@@ -71,6 +77,7 @@ impl ExternalSurface {
             display_handle,
             size: PhysicalSize::new(width, height),
             scale_factor,
+            safe_area_insets: PhysicalInsets::new(0, 0, 0, 0),
         }
     }
 }
@@ -96,6 +103,23 @@ impl SurfaceHost {
         match self {
             SurfaceHost::Winit(window) => window.scale_factor(),
             SurfaceHost::External(surface) => surface.scale_factor,
+        }
+    }
+
+    /// How far the covered parts reach in from each edge, in physical pixels (all 0 when nothing
+    /// is covered). winit reports this on iOS, macOS and the web; elsewhere it's 0 for now
+    /// (Android: PLAN Phase 1 step 9).
+    pub(crate) fn safe_area_insets(&self) -> PhysicalInsets<u32> {
+        match self {
+            SurfaceHost::Winit(window) => window.safe_area(),
+            SurfaceHost::External(surface) => surface.safe_area_insets,
+        }
+    }
+
+    /// Records the covered edges of an external surface. Does nothing for a winit window.
+    pub(crate) fn set_external_safe_area(&mut self, insets: PhysicalInsets<u32>) {
+        if let SurfaceHost::External(surface) = self {
+            surface.safe_area_insets = insets;
         }
     }
 
@@ -141,5 +165,51 @@ impl SurfaceHost {
             warn!("Could not create a wgpu surface: {error}");
             GameError::GraphicsInitializationError
         })
+    }
+}
+
+/// The uncovered part of a `size` surface with `insets` covered at the edges, relative to its
+/// top-left corner. Insets larger than the surface give an empty rect instead of underflowing
+/// (winit keeps them inside the surface, but a host app's values aren't checked).
+pub(crate) fn safe_area_rect(size: PhysicalSize<u32>, insets: PhysicalInsets<u32>) -> Rect {
+    let width = size
+        .width
+        .saturating_sub(insets.left.saturating_add(insets.right));
+    let height = size
+        .height
+        .saturating_sub(insets.top.saturating_add(insets.bottom));
+    Rect::new(
+        insets.left as f32,
+        insets.top as f32,
+        width as f32,
+        height as f32,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safe_area_is_the_surface_minus_the_insets() {
+        let size = PhysicalSize::new(1170, 2532);
+        let no_insets = PhysicalInsets::new(0, 0, 0, 0);
+        assert_eq!(
+            safe_area_rect(size, no_insets),
+            Rect::new(0.0, 0.0, 1170.0, 2532.0)
+        );
+        // An iPhone in portrait: notch at the top, home indicator at the bottom.
+        let phone_insets = PhysicalInsets::new(141, 0, 102, 0);
+        assert_eq!(
+            safe_area_rect(size, phone_insets),
+            Rect::new(0.0, 141.0, 1170.0, 2289.0)
+        );
+    }
+
+    #[test]
+    fn insets_larger_than_the_surface_give_an_empty_area() {
+        let insets = PhysicalInsets::new(300, 300, 300, u32::MAX);
+        let area = safe_area_rect(PhysicalSize::new(400, 400), insets);
+        assert_eq!((area.w, area.h), (0.0, 0.0));
     }
 }

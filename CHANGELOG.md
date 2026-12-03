@@ -12,6 +12,10 @@
   window-only calls (title, position, icon, fullscreen, `set_mode`, the cursor) quietly do
   nothing and the window getters return neutral values. See `examples/hosted_surface.rs`.
 - `GraphicsContext::scale_factor()`.
+- `GraphicsContext::safe_area()`: the part of the drawable not covered by a notch, rounded
+  corners, the home indicator or system bars (the whole drawable on desktop). From winit on iOS,
+  macOS and the web; host apps report it with `GraphicsContext::set_external_safe_area`. Android
+  reports the whole drawable for now.
 - `event::step_frame(ctx, state) -> FrameOutcome`: runs one frame (quit request, timer tick,
   gamepad events, `update`, `draw`, input state), for host apps that drive frames themselves.
   `event::run` uses it too.

@@ -6,7 +6,7 @@ use mlua::{Table, UserData, UserDataFields, UserDataMethods};
 
 use super::context::{ContextHandle, add_namespace};
 use crate::error::GameResultExt;
-use crate::values::{LFullscreenType, merge_window_mode};
+use crate::values::{LFullscreenType, LRect, merge_window_mode};
 
 /// The `ctx.window` namespace. Sizes and positions are in physical pixels.
 pub(crate) struct WindowApi(ContextHandle);
@@ -16,6 +16,11 @@ impl UserData for WindowApi {
         // Size of the drawable area: `local width, height = ...`.
         methods.add_method("drawable_size", |_lua, this, ()| {
             this.0.with(|ctx| ctx.gfx.drawable_size())
+        });
+        // The part of the drawable nothing covers (notch, home indicator, system bars), as a
+        // `ggez.Rect` in drawable pixels; the whole drawable on desktop.
+        methods.add_method("safe_area", |_lua, this, ()| {
+            this.0.with(|ctx| LRect(ctx.gfx.safe_area()))
         });
         // Size of the whole window, including borders and title bar.
         methods.add_method("size", |_lua, this, ()| this.0.with(|ctx| ctx.gfx.size()));

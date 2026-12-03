@@ -674,6 +674,12 @@ end
 declare extern type Window with
     -- Size of the drawable area. Returns width, height.
     function drawable_size(self): (number, number)
+    -- The part of the drawable nothing covers (a phone's notch, rounded corners, home indicator,
+    -- system bars), in drawable pixels. Keep text and buttons inside it; backgrounds can fill the
+    -- whole drawable. The whole drawable on desktop. Can change when the device rotates, so read
+    -- it in resize_event or each frame. When drawing into another app (the editor), that app
+    -- reports it.
+    function safe_area(self): Rect
     -- Size of the whole window, including borders and title bar. Returns width, height.
     function size(self): (number, number)
     function set_drawable_size(self, width: number, height: number): ()

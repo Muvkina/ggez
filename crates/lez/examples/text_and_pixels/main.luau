@@ -2,7 +2,8 @@
 -- virtual resolution.
 --
 -- The world is drawn at 320x180 and scaled to the window; the text overlay is drawn on a
--- second canvas in window pixels, so it stays sharp.
+-- second canvas in window pixels, so it stays sharp, and placed inside ctx.window:safe_area()
+-- so a phone's notch or home indicator doesn't cover it.
 --
 --   N         toggle the sampler (Nearest: crisp pixels, Linear: smooth)
 --   B         cycle blend modes for the colored squares
@@ -91,13 +92,15 @@ local function draw_world(ctx: Context)
 end
 
 local function draw_overlay(ctx: Context)
-    local window_width, window_height = ctx.window:drawable_size()
+    -- UI stays inside the safe area, clear of a phone's notch and home indicator (on desktop it's
+    -- the whole window). The world canvas behind still fills everything.
+    local safe_area = ctx.window:safe_area()
     -- nil clear color: draws on top of the world canvas.
     local overlay = ctx.graphics:new_canvas(nil)
 
     -- Centered on its position with "Middle".
     title_text:set_layout("Middle", "Begin")
-    overlay:draw(title_text, { x = window_width / 2, y = 12 })
+    overlay:draw(title_text, { x = safe_area:center().x, y = safe_area:top() + 12 })
 
     local mouse_dx, mouse_dy = ctx.mouse:delta()
     local status_text = ctx.graphics:new_text(string.format(
@@ -113,7 +116,7 @@ local function draw_overlay(ctx: Context)
     ))
     status_text:set_scale(18)
     local _, status_height = status_text:measure(ctx)
-    overlay:draw(status_text, { x = 16, y = window_height - status_height - 16 })
+    overlay:draw(status_text, { x = safe_area:left() + 16, y = safe_area:bottom() - status_height - 16 })
 
     -- Wrapped text in a fixed-width box, aligned to its right edge.
     local help_text = ctx.graphics:new_text("N: sampler   B: blend mode   S: scissor   arrows: move (Shift: faster)   Esc: quit")
@@ -121,7 +124,7 @@ local function draw_overlay(ctx: Context)
     help_text:set_bounds(260, math.huge)
     help_text:set_wrap(true)
     help_text:set_layout("End")
-    overlay:draw(help_text, { x = window_width - 16, y = 90 })
+    overlay:draw(help_text, { x = safe_area:right() - 16, y = safe_area:top() + 90 })
 
     overlay:finish(ctx)
 end
