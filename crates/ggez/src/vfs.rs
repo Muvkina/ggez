@@ -18,6 +18,9 @@ use std::sync::Mutex;
 
 use crate::error::{GameError, GameResult};
 
+mod memory;
+pub(crate) use memory::MemoryFS;
+
 fn convenient_path_to_str(path: &path::Path) -> GameResult<&str> {
     path.to_str().ok_or_else(|| {
         let errmessage = format!("Invalid path format for resource: {path:?}");
@@ -440,6 +443,11 @@ impl OverlayFS {
 
     pub fn roots(&self) -> &VecDeque<Box<dyn VFS>> {
         &self.roots
+    }
+
+    /// Keeps only the roots for which `keep` returns true.
+    pub fn retain_roots(&mut self, keep: impl FnMut(&Box<dyn VFS>) -> bool) {
+        self.roots.retain(keep);
     }
 }
 

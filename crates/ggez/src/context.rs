@@ -269,6 +269,7 @@ pub struct ContextBuilder {
     pub(crate) paths: Vec<path::PathBuf>,
     pub(crate) memory_zip_files: Vec<Cow<'static, [u8]>>,
     pub(crate) load_conf_file: bool,
+    pub(crate) save_dir: Option<path::PathBuf>,
 }
 
 impl ContextBuilder {
@@ -283,6 +284,7 @@ impl ContextBuilder {
             paths: vec![],
             memory_zip_files: vec![],
             load_conf_file: true,
+            save_dir: None,
         }
     }
 
@@ -354,10 +356,13 @@ impl ContextBuilder {
     /// for resources. The zip file will be stored in-memory.
     /// You can pass it a static slice, a `Vec` of bytes, etc.
     ///
+    /// This is how resources ship on platforms without a resources folder next to the game
+    /// (Android, the web): embed the zip in the binary with `include_bytes!`.
+    ///
     /// ```ignore
     /// use ggez::context::ContextBuilder;
     /// let builder = ContextBuilder::new("my_game", "me")
-    ///     .add_zipfile_bytes(include_bytes!("../resources.zip").to_vec());
+    ///     .add_zipfile_bytes(&include_bytes!("../resources.zip")[..]);
     /// ```
     #[must_use]
     pub fn add_zipfile_bytes<B>(mut self, bytes: B) -> Self
@@ -366,6 +371,15 @@ impl ContextBuilder {
     {
         let cow = bytes.into();
         self.memory_zip_files.push(cow);
+        self
+    }
+
+    /// Sets the folder the game writes to and reads its saves from, instead of the default user
+    /// folders (see [`Filesystem::set_save_dir`]). Needed on Android (the app's internal data
+    /// path), and useful when an editor keeps each project's saves with the project.
+    #[must_use]
+    pub fn save_dir(mut self, save_dir: impl Into<path::PathBuf>) -> Self {
+        self.save_dir = Some(save_dir.into());
         self
     }
 
@@ -455,7 +469,7 @@ impl ContextBuilder {
     /// Sets up the filesystem and reads the configuration: everything `build` and
     /// `custom_build` share.
     fn prepare(self) -> GameResult<(String, conf::Conf, Filesystem)> {
-        let fs = Filesystem::new(
+        let mut fs = Filesystem::new(
             self.game_id.as_ref(),
             self.author.as_ref(),
             &self.resources_dir_name,
@@ -466,6 +480,10 @@ impl ContextBuilder {
         // default folders and the user's save folder.
         for path in self.paths.iter().rev() {
             fs.mount_first(path, true);
+        }
+
+        if let Some(save_dir) = &self.save_dir {
+            fs.set_save_dir(save_dir);
         }
 
         for zipfile_bytes in self.memory_zip_files {

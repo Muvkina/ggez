@@ -54,6 +54,10 @@ pub use crate::vfs::OpenOptions;
 
 const CONFIG_NAME: &str = "/conf.toml";
 
+/// What [`Filesystem::user_config_dir`] and [`Filesystem::user_data_dir`] return when saves are
+/// kept in memory (in a browser, or with no home folder). Not a real path.
+pub const IN_MEMORY_SAVE_DIR: &str = "<in memory>";
+
 /// A structure that contains the filesystem state and cache.
 #[derive(Clone, Debug)]
 pub struct Filesystem {
@@ -140,10 +144,9 @@ impl Filesystem {
     }
 
     /// Actual implementation of `new`, without generics: in a browser. There's no game folder or
-    /// user folder (`std::fs` and `current_exe` don't work there), so the filesystem starts
-    /// empty and the game's resources come from zip files added from memory
-    /// (`ContextBuilder::add_zipfile_bytes`). Saving files isn't supported in browsers yet (PLAN
-    /// Phase 1 step 7).
+    /// user folder (`std::fs` and `current_exe` don't work there), so the game's resources come
+    /// from zip files added from memory (`ContextBuilder::add_zipfile_bytes`), and saves go to
+    /// an in-memory folder that's lost when the page closes (IndexedDB later, PLAN Phase 4a).
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     fn _new(
         _id: &str,
@@ -151,12 +154,14 @@ impl Filesystem {
         _resources_dir_name: &path::Path,
         _resources_zip_name: &path::Path,
     ) -> GameResult<Filesystem> {
+        let mut overlay = vfs::OverlayFS::new();
+        overlay.push_back(Box::new(vfs::MemoryFS::new(IN_MEMORY_SAVE_DIR)));
         Ok(Filesystem {
-            vfs: Arc::new(RwLock::new(vfs::OverlayFS::new())),
+            vfs: Arc::new(RwLock::new(overlay)),
             resources_dir: path::PathBuf::new(),
             zip_dir: path::PathBuf::new(),
-            user_config_dir: path::PathBuf::new(),
-            user_data_dir: path::PathBuf::new(),
+            user_config_dir: IN_MEMORY_SAVE_DIR.into(),
+            user_data_dir: IN_MEMORY_SAVE_DIR.into(),
         })
     }
 
@@ -180,17 +185,6 @@ impl Filesystem {
 
         let mut resources_path;
         let mut resources_zip_path;
-        let user_data_path;
-        let user_config_path;
-
-        let project_dirs = match ProjectDirs::from("", author, id) {
-            Some(dirs) => dirs,
-            None => {
-                return Err(GameError::FilesystemError(String::from(
-                    "No valid home directory path could be retrieved.",
-                )));
-            }
-        };
 
         // <game exe root>/resources/
         {
@@ -214,30 +208,36 @@ impl Filesystem {
             }
         }
 
-        // Per-user data dir,
-        // ~/.local/share/whatever/
-        {
-            user_data_path = project_dirs.data_local_dir();
-            trace!("User-local data path: {user_data_path:?}");
-            let physfs = vfs::PhysicalFS::new(user_data_path, true);
-            overlay.push_back(Box::new(physfs));
-        }
-
-        // Writeable local dir, ~/.config/whatever/
-        // Save game dir is read-write
-        {
-            user_config_path = project_dirs.config_dir();
-            trace!("User-local configuration path: {user_config_path:?}");
-            let physfs = vfs::PhysicalFS::new(user_config_path, false);
-            overlay.push_back(Box::new(physfs));
-        }
+        let (user_data_path, user_config_path) = match ProjectDirs::from("", author, id) {
+            Some(project_dirs) => {
+                // Per-user data folder (~/.local/share/<game> on Linux), read-only.
+                let user_data_path = project_dirs.data_local_dir().to_path_buf();
+                trace!("User-local data path: {user_data_path:?}");
+                overlay.push_back(Box::new(vfs::PhysicalFS::new(&user_data_path, true)));
+                // Per-user config folder (~/.config/<game>), where saves go (read-write).
+                let user_config_path = project_dirs.config_dir().to_path_buf();
+                trace!("User-local configuration path: {user_config_path:?}");
+                overlay.push_back(Box::new(vfs::PhysicalFS::new(&user_config_path, false)));
+                (user_data_path, user_config_path)
+            }
+            // No home folder (e.g. Android without `ContextBuilder::save_dir`): the game still
+            // starts, with saves in memory.
+            None => {
+                warn!(
+                    "No home folder found; saves are kept in memory and lost when the game ends. \
+                     Set one with ContextBuilder::save_dir."
+                );
+                overlay.push_back(Box::new(vfs::MemoryFS::new(IN_MEMORY_SAVE_DIR)));
+                (IN_MEMORY_SAVE_DIR.into(), IN_MEMORY_SAVE_DIR.into())
+            }
+        };
 
         let fs = Filesystem {
             vfs: Arc::new(RwLock::new(overlay)),
             resources_dir: resources_path,
             zip_dir: resources_zip_path,
-            user_config_dir: user_config_path.to_path_buf(),
-            user_data_dir: user_data_path.to_path_buf(),
+            user_config_dir: user_config_path,
+            user_data_dir: user_data_path,
         };
 
         Ok(fs)
@@ -530,14 +530,35 @@ impl Filesystem {
         &self.zip_dir
     }
 
-    /// Return the full path to the user config directory.
+    /// Return the full path to the user config directory, where the game's files are written.
+    /// [`IN_MEMORY_SAVE_DIR`] when saves are kept in memory.
     pub fn user_config_dir(&self) -> &path::Path {
         &self.user_config_dir
     }
 
-    /// Return the full path to the user data directory.
+    /// Return the full path to the user data directory. [`IN_MEMORY_SAVE_DIR`] when saves are
+    /// kept in memory.
     pub fn user_data_dir(&self) -> &path::Path {
         &self.user_data_dir
+    }
+
+    /// Makes `save_dir` the folder the game writes to and reads its saves from, replacing the
+    /// default user data and config folders. For platforms where those don't exist or aren't
+    /// right: Android (the app's internal data path), or an editor keeping each project's saves
+    /// with the project. The folder is created on the first write.
+    /// [`ContextBuilder::save_dir`](crate::ContextBuilder::save_dir) calls this.
+    pub fn set_save_dir(&mut self, save_dir: impl AsRef<path::Path>) {
+        let save_dir = save_dir.as_ref().to_path_buf();
+        let (old_data_dir, old_config_dir) = (&self.user_data_dir, &self.user_config_dir);
+        let mut overlay = self.vfs_mut();
+        overlay.retain_roots(|root| {
+            root.to_path_buf()
+                .is_none_or(|root_path| &root_path != old_data_dir && &root_path != old_config_dir)
+        });
+        overlay.push_back(Box::new(vfs::PhysicalFS::new(&save_dir, false)));
+        drop(overlay);
+        self.user_data_dir = save_dir.clone();
+        self.user_config_dir = save_dir;
     }
 }
 
@@ -563,6 +584,34 @@ mod tests {
             user_config_dir: "".into(),
             user_data_dir: "".into(),
         }
+    }
+
+    #[test]
+    fn set_save_dir_replaces_where_files_are_written() {
+        let save_dir =
+            std::env::temp_dir().join(format!("ggez-save-dir-test-{}", std::process::id()));
+        let mut filesystem =
+            Filesystem::new("ggez-save-dir-test", "ggez", "resources", "resources.zip").unwrap();
+        filesystem.set_save_dir(&save_dir);
+        filesystem
+            .create("/score.txt")
+            .unwrap()
+            .write_all(b"42")
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(save_dir.join("score.txt")).unwrap(),
+            "42"
+        );
+        assert_eq!(filesystem.user_config_dir(), save_dir);
+        // Only the new save folder is a user root now; the old ones are gone from the overlay.
+        let user_roots = filesystem
+            .vfs()
+            .roots()
+            .iter()
+            .filter(|root| filesystem.is_user_root(root.as_ref()))
+            .count();
+        assert_eq!(user_roots, 1);
+        std::fs::remove_dir_all(&save_dir).unwrap();
     }
 
     #[test]

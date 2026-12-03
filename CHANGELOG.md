@@ -12,6 +12,10 @@
   window-only calls (title, position, icon, fullscreen, `set_mode`, the cursor) quietly do
   nothing and the window getters return neutral values. See `examples/hosted_surface.rs`.
 - `GraphicsContext::scale_factor()`.
+- Save folders on every platform: `ContextBuilder::save_dir` / `Filesystem::set_save_dir` choose
+  the folder the game writes to. In a browser, or with no home folder (Android), saves go to an
+  in-memory folder (reported as `filesystem::IN_MEMORY_SAVE_DIR`) instead of the game failing
+  to start.
 - `GraphicsContext::safe_area()`: the part of the drawable not covered by a notch, rounded
   corners, the home indicator or system bars (the whole drawable on desktop). From winit on iOS,
   macOS and the web; host apps report it with `GraphicsContext::set_external_safe_area`. Android
