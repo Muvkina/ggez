@@ -44,6 +44,18 @@
   `DynamicShaderParams`) instead of `&ShaderParams<Uniforms>`. Existing calls still compile.
 - `ShaderBuilder::build` returns `ShaderCompileError` with the compiler's message for invalid
   WGSL instead of panicking (in browsers the error is logged, since it can't be waited for).
+- GPU validation errors no longer panic; they're returned as a `RenderError`:
+  - by `Canvas::finish` / `Canvas3d::finish` for the canvas's own drawing (for example a shader
+    without `fs_main`, or shader params smaller than the shader's uniform struct). Each canvas's
+    commands are finished into their own command buffer so wgpu checks them right there; a
+    canvas with errors is left out of the frame and the rest still draws.
+  - before `draw` for errors from `setup` or `update` (passed to `on_error` as `Update`), and by
+    `end_frame` for commands recorded outside a canvas (passed to `on_error` as `Draw`; before,
+    an `end_frame` error quit without calling `on_error`).
+  - In browsers wgpu reports these asynchronously, so they come from a later call.
+- **Breaking:** the event loop functions (`run`, `run_custom`, `step_frame`, the `handle_*`
+  functions) and `EventHandler` require the game's error type to implement `From<GameError>`,
+  so GPU errors can reach `on_error`. Any error type used with `?` on ggez calls already does.
 - **Breaking:** updated to winit `0.31.0-beta.4` (pinned exactly while 0.31 is in beta). winit only
   allows creating windows once its event loop runs, so:
   - `event::run(builder, |ctx| -> GameResult<State>)` replaces `ContextBuilder::build()` plus

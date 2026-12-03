@@ -31,7 +31,10 @@ use winit::{
 };
 
 pub(crate) struct FrameContext {
+    /// Records the commands since the last finished canvas (see `finish_recorded_commands`).
     pub cmd: wgpu::CommandEncoder,
+    /// The frame's commands finished so far, submitted in order by `end_frame`.
+    pub finished_commands: Vec<wgpu::CommandBuffer>,
     pub present: Image,
     pub frame: wgpu::SurfaceTexture,
     pub frame_view: wgpu::TextureView,
@@ -111,9 +114,62 @@ pub struct GraphicsContext {
     /// canvases are created through `&GraphicsContext`.
     #[cfg(feature = "3d")]
     depth_image: std::sync::Mutex<Option<Image>>,
+
+    /// The first GPU validation error since it was last taken, recorded by the device's
+    /// uncaptured-error handler instead of panicking (wgpu's default). Returned as an error by
+    /// `Canvas::finish` and `Canvas3d::finish` (for their own commands), by `step_frame` before
+    /// `draw` (errors from `setup` or `update`) and by `end_frame`. Natively the handler runs
+    /// during the call that failed; in browsers errors arrive asynchronously, so they're
+    /// returned by a later call. Shared with the handler, which wgpu requires to be
+    /// `Send + Sync`.
+    gpu_error: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 impl GraphicsContext {
+    /// Returns the GPU validation error recorded since the last call, if any, as a
+    /// `RenderError` (see `gpu_error`).
+    pub(crate) fn take_gpu_error(&self) -> GameResult {
+        let recorded = self
+            .gpu_error
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        match recorded {
+            Some(message) => Err(GameError::RenderError(message)),
+            None => Ok(()),
+        }
+    }
+
+    /// Finishes the commands recorded so far this frame (a canvas's render pass) into a
+    /// command buffer and starts a new encoder. wgpu checks most draw commands only when an
+    /// encoder is finished, so this makes errors show up at the canvas that caused them. A
+    /// buffer with errors is dropped instead of submitted, so the rest of the frame still draws.
+    ///
+    /// # Errors
+    ///
+    /// `RenderError` with the GPU validation error, if any was recorded.
+    pub(crate) fn finish_recorded_commands(&mut self) -> GameResult {
+        let Some(fcx) = self.fcx.as_mut() else {
+            return self.take_gpu_error();
+        };
+        let next_encoder = self
+            .wgpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let commands = std::mem::replace(&mut fcx.cmd, next_encoder).finish();
+        // Natively the handler has run by now; in browsers errors arrive later (see `gpu_error`).
+        if let Err(error) = self.take_gpu_error() {
+            // A failed pipeline would stay cached as an invalid handle, and later frames would
+            // only report "pipeline is invalid" instead of the cause.
+            self.pipeline_cache.clear_pipelines();
+            return Err(error);
+        }
+        if let Some(fcx) = self.fcx.as_mut() {
+            fcx.finished_commands.push(commands);
+        }
+        Ok(())
+    }
+
     /// A depth image for a `width` by `height` target with `samples` samples (see `depth_image`).
     #[cfg(feature = "3d")]
     pub(crate) fn depth_image(&self, width: u32, height: u32, samples: u32) -> Image {
@@ -348,6 +404,22 @@ impl GraphicsContext {
             })
             .await?;
 
+        // Errors outside an error scope (a shader that doesn't fit its pipeline, shader params
+        // that don't match the shader, ...) are recorded instead of panicking, so a game or
+        // script gets them as a `GameError`.
+        let gpu_error: Arc<std::sync::Mutex<Option<String>>> = Arc::default();
+        let recorded_error = Arc::clone(&gpu_error);
+        device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
+            // Keep the first: later ones usually follow from it (an invalid pipeline makes the
+            // frame's commands invalid too).
+            let mut recorded = recorded_error
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if recorded.is_none() {
+                *recorded = Some(error.to_string());
+            }
+        }));
+
         // In browsers wgpu's types aren't `Send`/`Sync` (WebGPU objects belong to the page's one
         // thread). The `Arc` is still correct there; it's only never shared across threads.
         #[cfg_attr(
@@ -515,6 +587,7 @@ impl GraphicsContext {
             bind_group: None,
             external_resize_pending: false,
             frame_number: 0,
+            gpu_error,
             #[cfg(feature = "3d")]
             depth_image: std::sync::Mutex::new(None),
         };
@@ -809,6 +882,7 @@ impl GraphicsContext {
                 .wgpu
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor::default()),
+            finished_commands: Vec::new(),
             present: self.frame().clone(),
             frame,
             frame_view,
@@ -877,11 +951,14 @@ impl GraphicsContext {
 
             std::mem::drop(present_pass);
 
-            let _ = self.wgpu.queue.submit([fcx.cmd.finish()]);
+            let mut commands = fcx.finished_commands;
+            commands.push(fcx.cmd.finish());
+            let _ = self.wgpu.queue.submit(commands);
             self.host.pre_present_notify();
             self.wgpu.queue.present(fcx.frame);
 
-            Ok(())
+            // Errors in commands recorded outside a canvas show up here.
+            self.take_gpu_error()
         } else {
             Err(GameError::RenderError(String::from(
                 "cannot end a frame as there was never one in progress; call begin_frame first",

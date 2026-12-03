@@ -26,10 +26,22 @@ impl BindGroupLayoutBuilder {
     }
 
     pub fn buffer(
+        self,
+        visibility: wgpu::ShaderStages,
+        ty: wgpu::BufferBindingType,
+        has_dynamic_offset: bool,
+    ) -> Self {
+        self.buffer_with_min_size(visibility, ty, has_dynamic_offset, None)
+    }
+
+    /// Like `buffer`, but the layout states the smallest binding size, so a shader expecting
+    /// more is rejected when the pipeline is created instead of at draw time.
+    pub fn buffer_with_min_size(
         mut self,
         visibility: wgpu::ShaderStages,
         ty: wgpu::BufferBindingType,
         has_dynamic_offset: bool,
+        min_binding_size: Option<NonZeroU64>,
     ) -> Self {
         self.entries.push(wgpu::BindGroupLayoutEntry {
             binding: self.entries.len() as _,
@@ -37,7 +49,7 @@ impl BindGroupLayoutBuilder {
             ty: wgpu::BindingType::Buffer {
                 ty,
                 has_dynamic_offset,
-                min_binding_size: None,
+                min_binding_size,
             },
             count: None,
         });
@@ -114,6 +126,49 @@ impl<'a> BindGroupBuilder<'a> {
     }
 
     pub fn buffer(
+        self,
+        buffer: &'a wgpu::Buffer,
+        offset: u64,
+        visibility: wgpu::ShaderStages,
+        ty: wgpu::BufferBindingType,
+        has_dynamic_offset: bool,
+        size: Option<u64>,
+    ) -> Self {
+        self.push_buffer(
+            buffer,
+            offset,
+            visibility,
+            ty,
+            has_dynamic_offset,
+            size,
+            None,
+        )
+    }
+
+    /// Like `buffer`, with the binding's `size` also as the layout's minimum binding size
+    /// (see `BindGroupLayoutBuilder::buffer_with_min_size`).
+    pub fn buffer_with_min_size(
+        self,
+        buffer: &'a wgpu::Buffer,
+        offset: u64,
+        visibility: wgpu::ShaderStages,
+        ty: wgpu::BufferBindingType,
+        has_dynamic_offset: bool,
+        size: NonZeroU64,
+    ) -> Self {
+        self.push_buffer(
+            buffer,
+            offset,
+            visibility,
+            ty,
+            has_dynamic_offset,
+            Some(size.get()),
+            Some(size),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_buffer(
         mut self,
         buffer: &'a wgpu::Buffer,
         offset: u64,
@@ -121,6 +176,7 @@ impl<'a> BindGroupBuilder<'a> {
         ty: wgpu::BufferBindingType,
         has_dynamic_offset: bool,
         size: Option<u64>,
+        min_binding_size: Option<NonZeroU64>,
     ) -> Self {
         self.entries.push(wgpu::BindGroupEntry {
             binding: self.entries.len() as _,
@@ -138,7 +194,12 @@ impl<'a> BindGroupBuilder<'a> {
         });
 
         BindGroupBuilder {
-            layout: self.layout.buffer(visibility, ty, has_dynamic_offset),
+            layout: self.layout.buffer_with_min_size(
+                visibility,
+                ty,
+                has_dynamic_offset,
+                min_binding_size,
+            ),
             entries: self.entries,
             key: self.key,
         }

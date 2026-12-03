@@ -249,9 +249,11 @@ Done 2026-12-03 (`api/graphics/shader.rs`, `values/uniforms.rs`, example
 - [*] Canvas3d `set_shader` / `set_shader_params` / `set_default_shader`
 - [ ] P2 `Mat4` uniforms from Lua. Deferred: needs a Mat4 value type.
 - [ ] P2 Images visible to the vertex shader (`images_vs_visible`). Deferred: add when needed.
-- [ ] Open: a schema that doesn't match the WGSL struct (or a shader that doesn't fit the
-  pipeline, like a missing `fs_main`) still panics when drawing, in wgpu's pipeline or bind
-  group validation. Needs an error scope around canvas finish and frame submit.
+- [*] GPU validation errors (a schema smaller than the WGSL struct, a missing `fs_main`, a
+  shader reading params that weren't set) are Lua errors from `canvas:finish`, not panics.
+  Errors from GPU work outside a canvas are reported as an `update` error. A
+  schema with the right size but fields in the wrong order can't be detected: values land in
+  the wrong fields.
 - [~] `Sampler`: the `"Nearest"` / `"Linear"` presets are done (section 8); custom clamp and
   wrap modes aren't. Deferred: add when someone needs repeating textures.
 - [*] `BlendMode` names (section 8)

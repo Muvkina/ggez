@@ -1,4 +1,4 @@
-use std::marker::PhantomData;
+use std::{marker::PhantomData, num::NonZeroU64};
 
 use crate::{context::Has, Context, GameError, GameResult};
 
@@ -122,8 +122,9 @@ impl<'a> ShaderBuilder<'a> {
     }
 }
 
-/// Compiles `source`, returning invalid WGSL as an error instead of letting it reach wgpu's
-/// uncaptured-error handler, which panics.
+/// Compiles `source`, returning invalid WGSL as an error right away. Without the error scope
+/// it would reach the uncaptured-error handler and only be returned later, by the next canvas
+/// `finish` (see `GraphicsContext::gpu_error`).
 fn compile_wgsl(device: &wgpu::Device, source: &str) -> GameResult<wgpu::ShaderModule> {
     let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -702,15 +703,17 @@ impl ShaderParamsCore {
         self.buffer_offset = alloc.offset as u32;
 
         // Bound with the uniforms' size: the dynamic offset selects this upload, and the
-        // binding must fit in the buffer from any offset the arena hands out.
+        // binding must fit in the buffer from any offset the arena hands out. The size is also
+        // the layout's minimum, so a shader whose uniform struct is bigger (a `UniformLayout`
+        // that doesn't match it) fails when its pipeline is created, not at draw time.
         let mut builder = BindGroupBuilder::new();
-        builder = builder.buffer(
+        builder = builder.buffer_with_min_size(
             &alloc.buffer,
             0,
             wgpu::ShaderStages::VERTEX_FRAGMENT,
             wgpu::BufferBindingType::Uniform,
             true,
-            Some(self.uniform_size),
+            NonZeroU64::new(self.uniform_size).expect("uniform structs are at least 16 bytes"),
         );
 
         let vis = if self.images_vs_visible {

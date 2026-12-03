@@ -45,8 +45,9 @@ impl UserData for LScreenImage {
 
 /// Checks an MSAA sample count before it reaches wgpu.
 ///
-/// wgpu reports invalid texture parameters as a validation error that panics the whole app,
-/// so bad values from a script must become a normal Lua error here instead.
+/// wgpu reports invalid texture parameters as a validation error that ggez only returns later
+/// (from the next canvas `finish` or the end of the frame), far from the call that caused it,
+/// so bad values from a script become a Lua error here, at the call.
 ///
 /// # Errors
 ///

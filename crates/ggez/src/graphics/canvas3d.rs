@@ -310,10 +310,18 @@ impl Canvas3d {
     }
 
     /// Finish drawing with this canvas and submit all the draw calls.
+    ///
+    /// # Errors
+    ///
+    /// `RenderError` for a GPU validation error while drawing, like `Canvas::finish`; this
+    /// canvas's drawing is then left out of the frame.
     #[inline]
     pub fn finish(mut self, gfx: &mut impl HasMut<GraphicsContext>) -> GameResult {
         let gfx = gfx.retrieve_mut();
-        self.finalize(gfx)
+        let finalize_result = self.finalize(gfx);
+        // Finished even if `finalize` failed, so its errors aren't blamed on a later canvas.
+        let commands_result = gfx.finish_recorded_commands();
+        finalize_result.and(commands_result)
     }
 
     #[inline]

@@ -33,6 +33,12 @@ impl PipelineCache {
         }
     }
 
+    /// Forgets the cached pipelines (layouts stay), e.g. after a GPU error: a pipeline whose
+    /// creation failed is an invalid handle, and recreating it reports the real cause again.
+    pub fn clear_pipelines(&mut self) {
+        self.pipelines.clear();
+    }
+
     pub fn render_pipeline(
         &mut self,
         device: &wgpu::Device,

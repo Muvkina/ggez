@@ -81,6 +81,7 @@ impl fmt::Display for GameError {
             GameError::GlyphBrushError(ref e) => write!(f, "Text rendering error: {e}"),
             GameError::FontSelectError(ref e) => write!(f, "No such font '{e}'"),
             GameError::BufferAsyncError(ref e) => write!(f, "Async buffer map error: {e}"),
+            GameError::RenderError(ref message) => write!(f, "Render error: {message}"),
             GameError::ShaderCompileError(ref message) => {
                 write!(f, "Shader compile error: {message}")
             }

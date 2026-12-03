@@ -102,7 +102,7 @@ pub enum ErrorOrigin {
 /// or something more generic, if your situation requires it.
 pub trait EventHandler<C = Context, E = GameError>
 where
-    E: std::fmt::Debug,
+    E: std::fmt::Debug + From<GameError>,
     C: HasMut<ContextFields> + HasMut<input::mouse::MouseContext>,
 {
     /// Called upon each logic update to the game.
@@ -330,7 +330,7 @@ pub fn run_custom<S, C, E, MakeContext, MakeContextFuture, MakeState>(
 ) -> GameResult
 where
     S: EventHandler<C, E> + 'static,
-    E: std::fmt::Debug + 'static,
+    E: std::fmt::Debug + From<GameError> + 'static,
     C: 'static
         + HasMut<ContextFields>
         + HasMut<GraphicsContext>
@@ -385,7 +385,7 @@ struct Startup<S, C> {
 struct GgezApplicationHandler<S, C, E>
 where
     S: EventHandler<C, E> + 'static,
-    E: std::fmt::Debug,
+    E: std::fmt::Debug + From<GameError>,
     C: 'static
         + HasMut<ContextFields>
         + HasMut<GraphicsContext>
@@ -409,7 +409,7 @@ where
 impl<S, C, E> GgezApplicationHandler<S, C, E>
 where
     S: EventHandler<C, E> + 'static,
-    E: std::fmt::Debug,
+    E: std::fmt::Debug + From<GameError>,
     C: 'static
         + HasMut<ContextFields>
         + HasMut<GraphicsContext>
@@ -451,7 +451,7 @@ where
 impl<S, C, E> ApplicationHandler for GgezApplicationHandler<S, C, E>
 where
     S: EventHandler<C, E> + 'static,
-    E: std::fmt::Debug,
+    E: std::fmt::Debug + From<GameError>,
     C: 'static
         + HasMut<ContextFields>
         + HasMut<GraphicsContext>
@@ -555,7 +555,7 @@ where
 struct RunningGame<S, C, E>
 where
     S: EventHandler<C, E> + 'static,
-    E: std::fmt::Debug,
+    E: std::fmt::Debug + From<GameError>,
     C: 'static
         + HasMut<ContextFields>
         + HasMut<GraphicsContext>
@@ -574,7 +574,7 @@ where
 impl<S, C, E> RunningGame<S, C, E>
 where
     S: EventHandler<C, E> + 'static,
-    E: std::fmt::Debug,
+    E: std::fmt::Debug + From<GameError>,
     C: 'static
         + HasMut<ContextFields>
         + HasMut<GraphicsContext>
@@ -693,7 +693,7 @@ pub enum FrameOutcome {
 pub fn step_frame<S, C, E>(ctx: &mut C, state: &mut S) -> FrameOutcome
 where
     S: EventHandler<C, E>,
-    E: std::fmt::Debug,
+    E: std::fmt::Debug + From<GameError>,
     C: HasMut<ContextFields>
         + HasMut<GraphicsContext>
         + HasMut<input::keyboard::KeyboardContext>
@@ -713,7 +713,7 @@ where
 fn run_frame<S, C, E>(ctx: &mut C, state: &mut S) -> FrameOutcome
 where
     S: EventHandler<C, E>,
-    E: std::fmt::Debug,
+    E: std::fmt::Debug + From<GameError>,
     C: HasMut<ContextFields>
         + HasMut<GraphicsContext>
         + HasMut<input::keyboard::KeyboardContext>
@@ -754,6 +754,14 @@ where
     if is_fatal_error(ctx, update_result, state, ErrorOrigin::Update) {
         return FrameOutcome::Quit;
     }
+    // GPU errors from outside drawing (creating images or buffers in `setup` or `update`), so
+    // they aren't reported by the first canvas `draw` finishes.
+    let pending_gpu_error = HasMut::<GraphicsContext>::retrieve_mut(ctx)
+        .take_gpu_error()
+        .map_err(E::from);
+    if is_fatal_error(ctx, pending_gpu_error, state, ErrorOrigin::Update) {
+        return FrameOutcome::Quit;
+    }
 
     let mut outcome = FrameOutcome::Continue;
     // `Ok(false)`: the surface is occluded or destroyed, so this frame isn't drawn.
@@ -763,9 +771,12 @@ where
             if is_fatal_error(ctx, draw_result, state, ErrorOrigin::Draw) {
                 return FrameOutcome::Quit;
             }
-            if let Err(error) = HasMut::<GraphicsContext>::retrieve_mut(ctx).end_frame() {
-                error!("Error on GraphicsContext::end_frame(): {error:?}");
-                eprintln!("Error on GraphicsContext::end_frame(): {error:?}");
+            // Goes to `on_error` like a draw error: GPU errors in commands recorded outside a
+            // canvas are reported here.
+            let end_result = HasMut::<GraphicsContext>::retrieve_mut(ctx)
+                .end_frame()
+                .map_err(E::from);
+            if is_fatal_error(ctx, end_result, state, ErrorOrigin::Draw) {
                 outcome = FrameOutcome::Quit;
             }
         }
@@ -803,7 +814,7 @@ pub fn handle_window_event<S, C, E>(
 ) -> FrameOutcome
 where
     S: EventHandler<C, E>,
-    E: std::fmt::Debug,
+    E: std::fmt::Debug + From<GameError>,
     C: HasMut<ContextFields>
         + HasMut<GraphicsContext>
         + HasMut<input::keyboard::KeyboardContext>
@@ -943,7 +954,7 @@ pub fn handle_device_event<S, C, E>(
 ) -> FrameOutcome
 where
     S: EventHandler<C, E>,
-    E: std::fmt::Debug,
+    E: std::fmt::Debug + From<GameError>,
     C: HasMut<ContextFields>
         + HasMut<GraphicsContext>
         + HasMut<input::keyboard::KeyboardContext>
@@ -964,7 +975,7 @@ where
 pub fn handle_suspend<S, C, E>(ctx: &mut C, state: &mut S) -> FrameOutcome
 where
     S: EventHandler<C, E>,
-    E: std::fmt::Debug,
+    E: std::fmt::Debug + From<GameError>,
     C: HasMut<ContextFields>
         + HasMut<GraphicsContext>
         + HasMut<input::keyboard::KeyboardContext>
@@ -982,7 +993,7 @@ where
 pub fn handle_resume<S, C, E>(ctx: &mut C, state: &mut S) -> FrameOutcome
 where
     S: EventHandler<C, E>,
-    E: std::fmt::Debug,
+    E: std::fmt::Debug + From<GameError>,
     C: HasMut<ContextFields>
         + HasMut<GraphicsContext>
         + HasMut<input::keyboard::KeyboardContext>
@@ -1008,7 +1019,7 @@ fn stop_game<C: HasMut<ContextFields>>(ctx: &mut C) -> FrameOutcome {
 fn handle_quit_request<S, C, E>(ctx: &mut C, state: &mut S) -> FrameOutcome
 where
     S: EventHandler<C, E>,
-    E: std::fmt::Debug,
+    E: std::fmt::Debug + From<GameError>,
     C: HasMut<ContextFields> + HasMut<input::mouse::MouseContext>,
 {
     if HasMut::<ContextFields>::retrieve_mut(ctx).quit_requested {
@@ -1041,7 +1052,7 @@ fn is_fatal_error<T, C, E, S>(
 ) -> bool
 where
     S: EventHandler<C, E>,
-    E: std::fmt::Debug,
+    E: std::fmt::Debug + From<GameError>,
     C: HasMut<ContextFields> + HasMut<input::mouse::MouseContext>,
 {
     if let Err(error) = event_result {

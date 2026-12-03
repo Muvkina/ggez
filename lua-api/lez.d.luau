@@ -1013,7 +1013,8 @@ declare extern type Graphics with
     function new_shader(self, sources: ShaderSources): Shader
     -- schema lists the uniform struct's fields in the WGSL order, e.g.
     -- { { "tint", "Vec4" }, { "time", "F32" } } for struct { tint: vec4<f32>, time: f32 }.
-    -- The schema must match the WGSL struct. Uniforms start at zero.
+    -- The schema must match the WGSL struct: a smaller one makes canvas:finish raise an error,
+    -- and fields in the wrong order silently swap values. Uniforms start at zero.
     function new_shader_params(self, schema: { { string } }, options: ShaderParamsOptions?): ShaderParams
 
     -- Meshes. tolerance (default 0.1): max distance from the true curve; smaller is smoother.
@@ -1082,7 +1083,8 @@ declare extern type Canvas with
     -- Draws mesh once per instance, textured with the array's image; param applies on top of
     -- every instance's.
     function draw_instanced_mesh(self, mesh: Mesh, instances: InstanceArray, param: DrawParam?): ()
-    -- Submits the canvas. A canvas can only be finished once.
+    -- Submits the canvas. A canvas can only be finished once. Raises an error if the GPU
+    -- rejects a draw, e.g. a shader without fs_main or params that don't match the shader.
     function finish(self, ctx: Context): ()
     -- The shader for the following draws, and its params as they are now (set them again
     -- after params:set_uniforms).
