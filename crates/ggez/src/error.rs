@@ -39,6 +39,10 @@ pub enum GameError {
     FontError(glyph_brush::ab_glyph::InvalidFont),
     /// Shader encoding error (not valid utf-8)
     ShaderEncodingError(FromUtf8Error),
+    /// A shader failed to compile (invalid WGSL); the message is the compiler's.
+    ShaderCompileError(String),
+    /// Shader parameters were misused, e.g. setting a uniform the layout doesn't have.
+    ShaderParamsError(String),
     /// Something went wrong applying video settings.
     VideoError(String),
     /// Something went wrong with the `gilrs` gamepad-input library.
@@ -77,6 +81,12 @@ impl fmt::Display for GameError {
             GameError::GlyphBrushError(ref e) => write!(f, "Text rendering error: {e}"),
             GameError::FontSelectError(ref e) => write!(f, "No such font '{e}'"),
             GameError::BufferAsyncError(ref e) => write!(f, "Async buffer map error: {e}"),
+            GameError::ShaderCompileError(ref message) => {
+                write!(f, "Shader compile error: {message}")
+            }
+            GameError::ShaderParamsError(ref message) => {
+                write!(f, "Shader params error: {message}")
+            }
             _ => write!(f, "GameError {self:?}"),
         }
     }

@@ -140,12 +140,11 @@ param)` method
       rectangles.
 - [ ] P2 `set_projection` / `mul_projection` / `projection`. Deferred: needs a Mat4 value
       type (not part of the 3D bindings yet).
-- [ ] P2 `set_shader(shader)` / `set_default_shader()` / text shader variants. Deferred with
-      section 15.
+- [*] P2 `set_shader(shader)` / `set_shader_params(params)` / `set_default_shader()`, and the
+      text shader variants
 - [*] P2 `draw_instanced_mesh(mesh, instances, param?)`
 - [ ] P2 `set_premultiplied_text(bool)`. Deferred: niche.
-- [ ] Skip / hard: `set_sort_by` (takes a `fn` pointer, not a closure), `set_shader_params`
-      (generic `AsStd140` uniforms; needs a dynamic uniform design)
+- [ ] Skip / hard: `set_sort_by` (takes a `fn` pointer, not a closure)
 
 ## 9. DrawParam (optional table, `values/draw_param.rs`)
 
@@ -236,13 +235,23 @@ Done 2026-12-03 (`api/graphics/instance.rs`, example `crates/lez/examples/instan
 - [ ] Skip: `resize` (the buffers grow by themselves), `image()`, `set_sort_by` (takes a `fn`
   pointer), `instances()` (would copy every param per call)
 
-## 15. Shaders / Sampler / BlendMode (P2)
+## 15. Shaders / Sampler / BlendMode
 
-Shaders are unblocked by PLAN Phase 1 step 8 (done 2026-12-03); they still need the
-dynamic-uniform design.
+Done 2026-12-03 (`api/graphics/shader.rs`, `values/uniforms.rs`, example
+`crates/lez/examples/shaders`).
 
-- [ ] `ShaderBuilder` from WGSL source or paths -> `Shader` userdata
-- [ ] Shader parameters: needs a design for dynamic uniforms (fixed layout or a Lua schema)
+- [*] `ctx.graphics:new_shader({ vertex?, fragment?, vertex_code?, fragment_code? })`: paths or
+  WGSL code per stage; invalid WGSL is a Lua error with the compiler's message
+- [*] `ctx.graphics:new_shader_params(schema, { images?, samplers? }?)`: an explicit schema
+  (`{ { "tint", "Vec4" }, { "time", "F32" } }`, ggez's `UniformLayout`), not read from the WGSL
+- [*] `params:set_uniforms(ctx, { name = value })`: partial updates; unknown names and wrong
+  types error. Same rule as ggez: set the params on the canvas again afterwards.
+- [*] Canvas3d `set_shader` / `set_shader_params` / `set_default_shader`
+- [ ] P2 `Mat4` uniforms from Lua. Deferred: needs a Mat4 value type.
+- [ ] P2 Images visible to the vertex shader (`images_vs_visible`). Deferred: add when needed.
+- [ ] Open: a schema that doesn't match the WGSL struct (or a shader that doesn't fit the
+  pipeline, like a missing `fs_main`) still panics when drawing, in wgpu's pipeline or bind
+  group validation. Needs an error scope around canvas finish and frame submit.
 - [~] `Sampler`: the `"Nearest"` / `"Linear"` presets are done (section 8); custom clamp and
   wrap modes aren't. Deferred: add when someone needs repeating textures.
 - [*] `BlendMode` names (section 8)

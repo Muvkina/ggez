@@ -2,6 +2,10 @@
 
 ## Added
 
+- Shader parameters with a layout built at runtime (for scripts): `UniformLayout` (fields added
+  with `add_field(name, UniformType)`, offsets following WGSL's uniform rules),
+  `DynamicShaderParams` (`set(name, UniformValue)`, then `upload`) and `UniformValue`.
+- `GameError::ShaderCompileError` and `GameError::ShaderParamsError`.
 - `GraphicsContext::window_mode()` returns the current window mode.
 - `Filesystem::mount_first`, and `is_resource_file`, `is_resource_dir`, `read_resource` and
   `read_resource_dir`, which only search the game's own files (not the user data/config folders).
@@ -35,6 +39,11 @@
 
 ## Changed
 
+- **Breaking:** `Canvas::set_shader_params`, `Canvas::set_text_shader_params` and
+  `Canvas3d::set_shader_params` take `&impl AnyShaderParams` (`ShaderParams` or
+  `DynamicShaderParams`) instead of `&ShaderParams<Uniforms>`. Existing calls still compile.
+- `ShaderBuilder::build` returns `ShaderCompileError` with the compiler's message for invalid
+  WGSL instead of panicking (in browsers the error is logged, since it can't be waited for).
 - **Breaking:** updated to winit `0.31.0-beta.4` (pinned exactly while 0.31 is in beta). winit only
   allows creating windows once its event loop runs, so:
   - `event::run(builder, |ctx| -> GameResult<State>)` replaces `ContextBuilder::build()` plus
@@ -92,6 +101,11 @@
 - ggez builds with only the `obj` or only the `gltf` feature (before, only both together
   compiled). `Model::from_bytes` tries the formats whose feature is enabled.
 - Loading an OBJ file with UVs and normals no longer prints every vertex.
+- `ShaderBuilder::vertex_code` and `vertex_path` no longer replace the fragment shader with the
+  vertex one.
+- `ShaderParams::set_uniforms` can be called more than once per frame: the uniforms are bound
+  with their own size, so later uploads (at later offsets in the same buffer) no longer fail
+  validation. The uniform buffers also fit the 16 updates per frame they were meant for.
 - `Canvas3d` reuses one depth image while the target's size and sample count stay the same,
   instead of creating one for every canvas (every frame).
 - Instance arrays reuse their GPU buffers when they're big enough, instead of creating new ones

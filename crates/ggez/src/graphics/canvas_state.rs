@@ -2,11 +2,9 @@
 //! that isn't specific to 2D or 3D (shader, shader parameters, sampler, projection, scissor
 //! rectangle). Both canvases forward their methods for these to [`CanvasCommon`].
 
-use crevice::std140::AsStd140;
-
 use super::{
     canvas_core::{screen_to_mat, PassTarget, ShaderParamsBinding},
-    default_shader, Color, GraphicsContext, Image, Rect, Sampler, Shader, ShaderParams,
+    default_shader, AnyShaderParams, Color, GraphicsContext, Image, Rect, Sampler, Shader,
 };
 use crate::{GameError, GameResult};
 
@@ -129,7 +127,7 @@ impl CanvasCommon {
         self.state.shader = shader.clone();
     }
 
-    pub fn set_shader_params<Uniforms: AsStd140>(&mut self, params: &ShaderParams<Uniforms>) {
+    pub fn set_shader_params(&mut self, params: &impl AnyShaderParams) {
         self.state.params = Some(params.binding());
     }
 

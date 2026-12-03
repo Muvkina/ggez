@@ -14,6 +14,7 @@ mod math;
 mod names;
 mod options;
 mod text_fragment;
+mod uniforms;
 pub(crate) mod value_types;
 
 #[cfg(feature = "3d")]
@@ -28,9 +29,11 @@ pub use math::{LQuat, LRect, LVec2, LVec3};
 pub(crate) use names::{alpha_mode, alpha_mode_values};
 pub(crate) use names::{
     blend_mode, blend_mode_name, key_code, modifier, mouse_button, sampler, text_align,
+    uniform_type,
 };
 pub use options::{LCursorIcon, LFullscreenType, merge_window_mode};
 pub use text_fragment::{LTextFragment, check_text_scale};
+pub use uniforms::{LUniformLayout, uniform_value};
 
 use mlua::{Error as LuaError, Result as LuaResult, Table, Value};
 

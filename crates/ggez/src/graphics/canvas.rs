@@ -1,5 +1,3 @@
-use crevice::std140::AsStd140;
-
 use crate::{
     context::{Has, HasMut},
     GameResult,
@@ -10,8 +8,8 @@ use super::{
     canvas_state::{CanvasCommon, SharedDrawState},
     instance_buffer::InstanceArrayView,
     internal_canvas::InternalCanvas,
-    BlendMode, Color, DrawParam, Drawable, GraphicsContext, Image, InstanceArray, Mesh, Rect,
-    Sampler, ScreenImage, Shader, ShaderParams, Text, WgpuContext,
+    AnyShaderParams, BlendMode, Color, DrawParam, Drawable, GraphicsContext, Image, InstanceArray,
+    Mesh, Rect, Sampler, ScreenImage, Shader, Text, WgpuContext,
 };
 use std::{cmp::Ordering, sync::Arc};
 
@@ -144,7 +142,7 @@ impl Canvas {
     ///
     /// **Bound to bind group 3.**
     #[inline]
-    pub fn set_shader_params<Uniforms: AsStd140>(&mut self, params: &ShaderParams<Uniforms>) {
+    pub fn set_shader_params(&mut self, params: &impl AnyShaderParams) {
         self.common.set_shader_params(params);
     }
 
@@ -164,10 +162,7 @@ impl Canvas {
     ///
     /// **Bound to bind group 3.**
     #[inline]
-    pub fn set_text_shader_params<Uniforms: AsStd140>(
-        &mut self,
-        params: &ShaderParams<Uniforms>,
-    ) -> GameResult {
+    pub fn set_text_shader_params(&mut self, params: &impl AnyShaderParams) -> GameResult {
         self.text_params = Some(params.binding());
         Ok(())
     }

@@ -6,6 +6,7 @@ mod drawable;
 mod image;
 mod instance;
 mod mesh;
+mod shader;
 mod text;
 
 pub use canvas::LCanvas;
@@ -19,6 +20,7 @@ pub use instance::LInstanceArray3d;
 pub use mesh::LMesh;
 #[cfg(feature = "3d")]
 pub use mesh::{LMesh3d, LModel};
+pub use shader::{LShader, LShaderParams};
 pub use text::LText;
 
 use ggez::Context;
@@ -37,6 +39,7 @@ impl UserData for GraphicsApi {
         mesh::add_graphics_methods(methods);
         text::add_graphics_methods(methods);
         instance::add_graphics_methods(methods);
+        shader::add_graphics_methods(methods);
         #[cfg(feature = "3d")]
         {
             canvas::add_graphics_methods_3d(methods);

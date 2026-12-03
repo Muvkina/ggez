@@ -220,6 +220,26 @@ export type DrawParam3d = {
     z: number?,
 }
 
+-- WGSL sources for ctx.graphics:new_shader: a project path or code per stage (not both). A
+-- stage left out uses ggez's default.
+export type ShaderSources = {
+    vertex: string?,
+    fragment: string?,
+    vertex_code: string?,
+    fragment_code: string?,
+}
+
+-- Uniform types in a shader params schema, with the WGSL type each one matches:
+-- F32 f32, I32 i32, U32 u32, Vec2 vec2<f32>, Vec3 vec3<f32>, Vec4 vec4<f32>,
+-- Mat4 mat4x4<f32> (can't be set from Lua yet).
+export type UniformTypeName = "F32" | "I32" | "U32" | "Vec2" | "Vec3" | "Vec4" | "Mat4"
+
+-- Images and samplers for shader params, bound after the uniforms in order.
+export type ShaderParamsOptions = {
+    images: { Image }?,
+    samplers: { SamplerName }?,
+}
+
 -- How canvas3d draws transparency; see Canvas3d:set_alpha_mode.
 export type AlphaModeName = "Opaque" | "Discard" | "Blend"
 
@@ -754,6 +774,20 @@ declare extern type InstanceArray3d with
     function capacity(self): number
 end
 
+-- A compiled WGSL shader. Fragment entry point fs_main, vertex entry point vs_main.
+declare extern type Shader with
+end
+
+-- Uniforms (laid out by a schema), images and samplers for a shader, bound at group 3:
+-- binding 0 is the uniform struct, then each image, then each sampler.
+declare extern type ShaderParams with
+    -- Sets the named uniforms (the rest keep their values) and uploads them. Values: a number
+    -- for F32, a whole number for I32/U32, Vec2, Vec3, and a Color for Vec4 (as is). Errors on
+    -- an unknown name or a wrong type. Call canvas:set_shader_params(params) again afterwards:
+    -- a canvas keeps the values from when params were set.
+    function set_uniforms(self, ctx: Context, values: { [string]: any }): ()
+end
+
 -- The meshes of a glTF or OBJ file, drawn together.
 declare extern type Model with
     -- Like Mesh3d's, around all of the model's meshes.
@@ -975,6 +1009,13 @@ declare extern type Graphics with
     -- Each instance draws mesh, textured with image or else the mesh's own texture.
     function new_instance_array3d(self, mesh: Mesh3d, image: Image?, ordered: boolean?): InstanceArray3d
 
+    -- Shaders. Invalid WGSL is an error with the compiler's message.
+    function new_shader(self, sources: ShaderSources): Shader
+    -- schema lists the uniform struct's fields in the WGSL order, e.g.
+    -- { { "tint", "Vec4" }, { "time", "F32" } } for struct { tint: vec4<f32>, time: f32 }.
+    -- The schema must match the WGSL struct. Uniforms start at zero.
+    function new_shader_params(self, schema: { { string } }, options: ShaderParamsOptions?): ShaderParams
+
     -- Meshes. tolerance (default 0.1): max distance from the true curve; smaller is smoother.
     function new_circle(self, mode: DrawMode, x: number, y: number, radius: number, color: Color, tolerance: number?): Mesh
     function new_ellipse(self, mode: DrawMode, x: number, y: number, radius_x: number, radius_y: number, color: Color, tolerance: number?): Mesh
@@ -1043,6 +1084,15 @@ declare extern type Canvas with
     function draw_instanced_mesh(self, mesh: Mesh, instances: InstanceArray, param: DrawParam?): ()
     -- Submits the canvas. A canvas can only be finished once.
     function finish(self, ctx: Context): ()
+    -- The shader for the following draws, and its params as they are now (set them again
+    -- after params:set_uniforms).
+    function set_shader(self, shader: Shader): ()
+    function set_shader_params(self, params: ShaderParams): ()
+    -- Back to the default shader; also clears the shader params.
+    function set_default_shader(self): ()
+    function set_text_shader(self, shader: Shader): ()
+    function set_text_shader_params(self, params: ShaderParams): ()
+    function set_default_text_shader(self): ()
     function set_sampler(self, sampler: SamplerName): ()
     function set_default_sampler(self): ()
     function set_blend_mode(self, mode: BlendModeName): ()
@@ -1079,6 +1129,10 @@ declare extern type Canvas3d with
     function set_alpha_mode(self, mode: AlphaModeName, setting: (number | BlendModeName)?): ()
     -- The mode and its setting (the cutoff, the blend mode name, or nil for "Opaque").
     function alpha_mode(self): (AlphaModeName, (number | BlendModeName | "Custom")?)
+    -- Like Canvas's; a 3D shader reads 3D vertices and the 3D uniforms.
+    function set_shader(self, shader: Shader): ()
+    function set_shader_params(self, params: ShaderParams): ()
+    function set_default_shader(self): ()
     function set_sampler(self, sampler: SamplerName): ()
     function set_default_sampler(self): ()
     function set_scissor_rect(self, rect: Rect): ()

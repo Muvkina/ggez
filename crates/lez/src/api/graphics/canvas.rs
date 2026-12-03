@@ -8,7 +8,9 @@ use mlua::{
     UserDataRefMut, Value,
 };
 
-use super::{GraphicsApi, LImage, LInstanceArray, LMesh, LScreenImage, drawable};
+use super::{
+    GraphicsApi, LImage, LInstanceArray, LMesh, LScreenImage, LShader, LShaderParams, drawable,
+};
 use crate::api::context::ContextHandle;
 use crate::error::GameResultExt;
 use crate::values::{LColor, LDrawParam, LRect, blend_mode, blend_mode_name, sampler};
@@ -71,6 +73,42 @@ impl UserData for LCanvas {
                 Ok(())
             },
         );
+
+        // Shaders for the following draws. Params are bound as they are when set: after
+        // `params:set_uniforms`, call `set_shader_params` again (ggez's rule).
+        methods.add_method_mut("set_shader", |_lua, this, shader: UserDataRef<LShader>| {
+            this.canvas_mut()?.set_shader(&shader.0);
+            Ok(())
+        });
+        methods.add_method_mut(
+            "set_shader_params",
+            |_lua, this, params: UserDataRef<LShaderParams>| {
+                this.canvas_mut()?.set_shader_params(&params.0);
+                Ok(())
+            },
+        );
+        // Back to ggez's shader; also clears the shader params.
+        methods.add_method_mut("set_default_shader", |_lua, this, ()| {
+            this.canvas_mut()?.set_default_shader();
+            Ok(())
+        });
+        methods.add_method_mut(
+            "set_text_shader",
+            |_lua, this, shader: UserDataRef<LShader>| {
+                this.canvas_mut()?.set_text_shader(shader.0.clone());
+                Ok(())
+            },
+        );
+        methods.add_method_mut(
+            "set_text_shader_params",
+            |_lua, this, params: UserDataRef<LShaderParams>| {
+                this.canvas_mut()?.set_text_shader_params(&params.0).lua()
+            },
+        );
+        methods.add_method_mut("set_default_text_shader", |_lua, this, ()| {
+            this.canvas_mut()?.set_default_text_shader();
+            Ok(())
+        });
 
         // "Nearest" keeps pixel art crisp when scaled; "Linear" smooths it.
         methods.add_method_mut("set_sampler", |_lua, this, sampler_name: String| {
@@ -177,6 +215,23 @@ impl UserData for LCanvas3d {
         );
         methods.add_method_mut("alpha_mode", |lua, this, ()| {
             alpha_mode_values(lua, this.canvas_mut()?.alpha_mode())
+        });
+
+        // Same rules as `LCanvas`'s; a 3D shader reads `Vertex3d`s and the 3D uniforms.
+        methods.add_method_mut("set_shader", |_lua, this, shader: UserDataRef<LShader>| {
+            this.canvas_mut()?.set_shader(&shader.0);
+            Ok(())
+        });
+        methods.add_method_mut(
+            "set_shader_params",
+            |_lua, this, params: UserDataRef<LShaderParams>| {
+                this.canvas_mut()?.set_shader_params(&params.0);
+                Ok(())
+            },
+        );
+        methods.add_method_mut("set_default_shader", |_lua, this, ()| {
+            this.canvas_mut()?.set_default_shader();
+            Ok(())
         });
 
         methods.add_method_mut("set_sampler", |_lua, this, sampler_name: String| {

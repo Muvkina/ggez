@@ -5,7 +5,7 @@
 //! constants, sampler presets, modifier flags) use the lookup tables below, with the same
 //! CamelCase style.
 
-use ggez::graphics::{BlendMode, Sampler, TextAlign};
+use ggez::graphics::{BlendMode, Sampler, TextAlign, UniformType};
 use ggez::input::mouse::MouseButton;
 use ggez::winit::keyboard::{KeyCode, ModifiersState};
 use mlua::{Error as LuaError, Lua, LuaSerdeExt, Result as LuaResult, Value};
@@ -132,6 +132,22 @@ pub(crate) fn alpha_mode_values(
         AlphaMode::Discard { cutoff } => ("Discard", (f64::from(cutoff) / 10.0).into_lua(lua)?),
         AlphaMode::Blend { blend_mode } => ("Blend", blend_mode_name(blend_mode).into_lua(lua)?),
     })
+}
+
+/// Uniform types for shader parameter schemas: ggez's `UniformType` variant names.
+const UNIFORM_TYPES: [(&str, UniformType); 7] = [
+    ("F32", UniformType::F32),
+    ("I32", UniformType::I32),
+    ("U32", UniformType::U32),
+    ("Vec2", UniformType::Vec2),
+    ("Vec3", UniformType::Vec3),
+    ("Vec4", UniformType::Vec4),
+    ("Mat4", UniformType::Mat4),
+];
+
+/// A `UniformType` from its name (`"F32"`, `"Vec4"`, ...).
+pub(crate) fn uniform_type(type_name: &str) -> LuaResult<UniformType> {
+    lookup_name(&UNIFORM_TYPES, type_name, "uniform type")
 }
 
 /// The name of each entry in `table`, for error messages: `"Alpha", "Add", ...`.
