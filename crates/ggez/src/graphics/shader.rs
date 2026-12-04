@@ -159,6 +159,26 @@ impl Default for ShaderBuilder<'_> {
 /// convert RGB channels to linear before multiplying by mesh vertex colors, which
 /// are already linear. See `resources/vertex.wgsl` for conversion used by built-in shaders.
 ///
+/// Plain draws (not instanced, not text) get their uniforms from an array at group 0, binding
+/// 0: `var<storage, read> draws: array<DrawUniforms>`, indexed with
+/// `@builtin(instance_index)`. The struct must declare every field of ggez's, in order, since
+/// the array's stride depends on its size: `color`, `src_rect`, `transform` in 2D
+/// (`resources/vertex.wgsl`), and `color`, `model_transform`, `camera_transform`,
+/// `alpha_cutoff` in 3D (`resources/fancy.wgsl`). The array is visible to fragment shaders
+/// too; pass the draw's index to them as a `@interpolate(flat)` varying.
+///
+/// A custom 3D vertex shader used with ggez's default 3D fragment stage must output
+/// ```wgsl
+/// struct VertexOutput {
+///     @builtin(position) clip_position: vec4<f32>,
+///     @location(0) tex_coord: vec2<f32>,
+///     @location(1) color: vec4<f32>,
+///     @location(2) vertex_color: vec4<f32>,
+///     @location(3) @interpolate(flat) alpha_cutoff: f32,
+/// }
+/// ```
+/// (`alpha_cutoff` from the draw's uniforms: fragments with a lower alpha are discarded).
+///
 /// The shader may have a user specified vertex module, fragment module, both,
 /// or neither. The fragment module entry point must be named `fs_main`. The
 /// vertex module entry point must be named `vs_main`. The vertex module must

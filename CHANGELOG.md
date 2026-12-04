@@ -131,6 +131,16 @@
 - `InstanceArray3d` instances are 80 bytes instead of 144 (the unused per-instance camera matrix
   is gone), so changing 100,000 instances costs about 30% less. Custom 3D instance shaders must
   drop `camera_transform` from their per-instance struct.
+- **Breaking:** plain draws (not instanced, not text) read their uniforms from one storage
+  array per canvas, indexed with `@builtin(instance_index)`, instead of a uniform struct at a
+  dynamic offset: no bind group change per draw (10,000 sprites: about 3.4 ms to 1.7 ms of
+  CPU, 3D cubes alike). Custom vertex shaders change
+  `var<uniform> uniforms: DrawUniforms` to `var<storage, read> draws: array<DrawUniforms>` and
+  read `draws[instance_index]`; the struct must list every field (3D adds `alpha_cutoff`).
+  `draw3d.wgsl` passes the alpha cutoff to the fragment stage as a flat varying, so a custom 3D
+  vertex shader used with the default fragment stage must output it at location 3; custom
+  fragment shaders reading the draw uniforms need the draw's index as a flat varying. See the
+  `Shader` docs, `resources/vertex.wgsl` and `resources/fancy.wgsl`.
 - Instance arrays upload only the instances changed since the last upload (`push`, `update`),
   as one range: changing 100 neighboring instances of 100,000 costs about 0.2 ms instead of
   0.8 ms. Changes spread across the whole array still upload all of it.

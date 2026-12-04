@@ -10,8 +10,10 @@ struct DrawUniforms {
     transform: mat4x4<f32>,
 }
 
+// Every plain draw of the canvas; each draw is drawn as instance `index..index + 1`, so
+// `instance_index` selects its entry.
 @group(0) @binding(0)
-var<uniform> uniforms: DrawUniforms;
+var<storage, read> draws: array<DrawUniforms>;
 
 @group(1) @binding(0)
 var t: texture_2d<f32>;
@@ -27,10 +29,12 @@ fn srgb_to_linear(color: vec4<f32>) -> vec4<f32> {
 
 @vertex
 fn vs_main(
+    @builtin(instance_index) draw_index: u32,
     @location(0) position: vec2<f32>,
     @location(1) uv: vec2<f32>,
     @location(2) color: vec4<f32>,
 ) -> VertexOutput {
+    let uniforms = draws[draw_index];
     var out: VertexOutput;
     out.position = uniforms.transform * vec4<f32>(position, 0.0, 1.0);
     out.uv = mix(uniforms.src_rect.xy, uniforms.src_rect.zw, uv);

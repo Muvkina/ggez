@@ -79,6 +79,9 @@ pub struct GraphicsContext {
     pub(crate) text: TextRenderer,
     pub(crate) fonts: HashMap<String, FontId>,
     pub(crate) uniform_arena: GrowingBufferArena,
+    /// Per-draw uniforms of plain (not instanced, not text) draws, one array per canvas that
+    /// the default shaders index with the draw's instance index (see `RenderPassCore`).
+    pub(crate) draw_storage_arena: GrowingBufferArena,
     /// Scratch memory for canvases' uniform uploads, reused every frame.
     pub(crate) uniform_staging: UniformStaging,
 
@@ -479,6 +482,18 @@ impl GraphicsContext {
             },
         );
 
+        let draw_storage_arena = GrowingBufferArena::new(
+            &wgpu.device,
+            u64::from(wgpu.device.limits().min_storage_buffer_offset_alignment),
+            wgpu::BufferDescriptor {
+                label: None,
+                // About 10,000 2D draws; bigger canvases get a buffer of their own size.
+                size: 1 << 20,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            },
+        );
+
         let load_shader = |source: &str| {
             wgpu.device
                 .create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -568,6 +583,7 @@ impl GraphicsContext {
             text,
             fonts: HashMap::new(),
             uniform_arena,
+            draw_storage_arena,
             uniform_staging: UniformStaging::default(),
             draw_shader,
 
@@ -893,6 +909,7 @@ impl GraphicsContext {
         });
 
         self.uniform_arena.free();
+        self.draw_storage_arena.free();
 
         self.text.verts.free();
 

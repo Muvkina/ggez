@@ -8,14 +8,17 @@ struct MyCustomDrawUniforms {
     rotation: mat4x4<f32>,
 }
 
+// ggez's per-draw uniforms for 2D draws. Every field must be here, in this order: the draws
+// are an array, so the struct's size has to match ggez's.
 struct GgezDrawUniforms {
     color: vec4<f32>,
     src_rect: vec4<f32>,
     transform: mat4x4<f32>,
 }
 
+// One entry per draw; `instance_index` is the draw's index.
 @group(0) @binding(0)
-var<uniform> uniforms: GgezDrawUniforms;
+var<storage, read> draws: array<GgezDrawUniforms>;
 
 @group(3) @binding(0)
 var<uniform> my_uniforms: MyCustomDrawUniforms;
@@ -28,10 +31,12 @@ fn srgb_to_linear(color: vec4<f32>) -> vec4<f32> {
 
 @vertex
 fn vs_main(
+    @builtin(instance_index) draw_index: u32,
     @location(0) position: vec2<f32>,
     @location(1) uv: vec2<f32>,
     @location(2) color: vec4<f32>,
 ) -> VertexOutput {
+    let uniforms = draws[draw_index];
     var out: VertexOutput;
     out.position = uniforms.transform * my_uniforms.rotation * vec4<f32>(position, 0.0, 1.0);
     out.uv = mix(uniforms.src_rect.xy, uniforms.src_rect.zw, uv);

@@ -42,7 +42,12 @@ pub struct InternalCanvas<'a> {
 }
 
 impl<'a> InternalCanvas<'a> {
-    pub(crate) fn new(gfx: &'a mut GraphicsContext, target: PassTarget<'a>) -> GameResult<Self> {
+    /// `plain_draw_count` (the canvas's `Draw::Mesh` draws) sizes the per-draw uniform array.
+    pub(crate) fn new(
+        gfx: &'a mut GraphicsContext,
+        target: PassTarget<'a>,
+        plain_draw_count: usize,
+    ) -> GameResult<Self> {
         // Cloned first: shader modules are reference-counted, and `begin` borrows `gfx` for `'a`.
         let draw_module = gfx.draw_shader.clone();
         let instance_module = gfx.instance_shader.clone();
@@ -50,6 +55,7 @@ impl<'a> InternalCanvas<'a> {
         let text_module = gfx.text_shader.clone();
 
         let (mut core, text_resources) = RenderPassCore::begin(gfx, target)?;
+        core.plan_draw_storage(plain_draw_count);
         let text_uniforms = write_text_uniforms(&mut core);
         Ok(InternalCanvas {
             core,
@@ -103,15 +109,15 @@ impl<'a> InternalCanvas<'a> {
             scale.then(|| Vec2::new(image.width() as f32, image.height() as f32).into());
         let mut uniforms = DrawUniforms::from_param(&param, image_size);
         uniforms.transform = self.core.transform * uniforms.transform;
-        self.core.bind_uniforms(
-            uniforms.as_std140().as_bytes(),
-            DrawUniforms::std140_size_static() as u64,
-        );
+        let draw_index = self
+            .core
+            .bind_draw_uniforms(uniforms.as_std140().as_bytes());
 
         self.core.set_mesh_buffers(&mesh.verts, &mesh.inds);
+        // The instance index selects this draw's uniforms in the array (`draw.wgsl`).
         self.core
             .pass
-            .draw_indexed(0..mesh.index_count as _, 0, 0..1);
+            .draw_indexed(0..mesh.index_count as _, 0, draw_index..draw_index + 1);
     }
 
     pub fn draw_mesh_instances(
@@ -243,6 +249,7 @@ impl<'a> InternalCanvas<'a> {
             default_vertex_shader,
             default_fragment_shader,
             instanced: matches!(shader_type, ShaderType::Instance { .. }),
+            draw_storage: shader_type == ShaderType::Draw,
             blend: Some(self.blend_mode),
             depth: None,
             topology: if is_text {

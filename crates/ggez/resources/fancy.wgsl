@@ -1,11 +1,15 @@
+// ggez's per-draw uniforms for 3D meshes. Every field must be here, in this order: the draws
+// are an array, so the struct's size has to match ggez's.
 struct DrawUniforms {
     color: vec4<f32>,
     model_transform: mat4x4<f32>,
     camera_transform: mat4x4<f32>,
+    alpha_cutoff: f32,
 }
 
+// One entry per draw; `instance_index` is the draw's index.
 @group(0) @binding(0)
-var<uniform> uniforms: DrawUniforms;
+var<storage, read> draws: array<DrawUniforms>;
 
 @group(1) @binding(0)
 var t: texture_2d<f32>;
@@ -38,8 +42,10 @@ fn srgb_to_linear(color: vec4<f32>) -> vec4<f32> {
 
 @vertex
 fn vs_main(
+    @builtin(instance_index) draw_index: u32,
     model: VertexInput,
 ) -> VertexOutput {
+    let uniforms = draws[draw_index];
     var out: VertexOutput;
     out.tex_coord = model.tex_coords;
     out.clip_position = uniforms.camera_transform * uniforms.model_transform * vec4<f32>(model.position, 1.0);

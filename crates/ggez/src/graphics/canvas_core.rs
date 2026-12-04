@@ -52,6 +52,9 @@ pub(crate) struct PipelineDescription {
     pub default_fragment_shader: wgpu::ShaderModule,
     /// Instanced draws read the instance storage buffers at bind group 2.
     pub instanced: bool,
+    /// Plain draws read their uniforms from the pass's array at group 0 (see `DrawStorage`)
+    /// instead of a uniform struct.
+    pub draw_storage: bool,
     pub blend: Option<BlendMode>,
     pub depth: Option<wgpu::CompareFunction>,
     pub topology: wgpu::PrimitiveTopology,
@@ -67,6 +70,14 @@ pub(crate) struct RenderPassCore<'a, PipelineKey> {
     /// Private: every allocation must go through `allocate_uniforms`, so its bytes join the
     /// pending uploads (a direct write would be overwritten by a run spanning it).
     uniform_arena: &'a mut GrowingBufferArena,
+    draw_storage_arena: &'a mut GrowingBufferArena,
+    /// This pass's array of plain draws' uniforms (see `bind_draw_uniforms`), created on the
+    /// first plain draw.
+    draw_storage: Option<DrawStorage>,
+    /// How many plain draws the canvas recorded: the array's size when it's created.
+    planned_draw_count: usize,
+    /// Whether `draw_storage`'s bind group is the one bound at group 0.
+    draw_storage_bound: bool,
     pub pass: wgpu::RenderPass<'a>,
     pipeline_cache: &'a mut PipelineCache,
     sampler_cache: &'a mut SamplerCache,
@@ -94,6 +105,33 @@ pub(crate) struct RenderPassCore<'a, PipelineKey> {
     mesh_buffers: Option<(wgpu::Buffer, wgpu::Buffer)>,
 }
 
+/// A canvas's array of per-draw uniforms in a storage buffer. Plain draws (not instanced, not
+/// text) read their entry with `@builtin(instance_index)`: each draw is drawn as instance
+/// `index..index + 1`, so the bind group stays the same for every draw of the pass.
+struct DrawStorage {
+    allocation: ArenaAllocation,
+    /// Bytes per entry, the uniform struct's size.
+    stride: u64,
+    capacity: u32,
+    next_index: u32,
+    bind_group: wgpu::BindGroup,
+}
+
+/// The layout of group 0 for plain draws: one read-only storage array. Visible to the fragment
+/// stage too, for custom fragment shaders that get the draw's index as a flat varying.
+fn draw_storage_layout(
+    device: &wgpu::Device,
+    bind_group_cache: &mut BindGroupCache,
+) -> wgpu::BindGroupLayout {
+    BindGroupLayoutBuilder::new()
+        .buffer(
+            wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+            wgpu::BufferBindingType::Storage { read_only: true },
+            false,
+        )
+        .create(device, bind_group_cache)
+}
+
 /// Uniform bytes for `buffer` starting at `offset`, written when the pass ends.
 #[derive(Debug)]
 struct PendingUniforms {
@@ -114,10 +152,17 @@ pub(crate) struct UniformStaging {
 }
 
 impl UniformStaging {
-    /// Adds `bytes` for `allocation`, extending the last run when the allocation follows it in
-    /// the same buffer (the arena hands out increasing offsets).
+    /// Adds `bytes` for `allocation`, extending the last run in the same buffer when the
+    /// allocation follows it (the arenas hand out increasing offsets).
     fn push(&mut self, allocation: &ArenaAllocation, bytes: &[u8]) {
-        if let Some(run) = self.runs.last_mut() {
+        // The last run in the same buffer: plain draws (storage arena) and instanced or text
+        // draws (uniform arena) interleave, and each buffer's allocations still increase.
+        let same_buffer_run = self
+            .runs
+            .iter_mut()
+            .rev()
+            .find(|run| run.buffer == allocation.buffer);
+        if let Some(run) = same_buffer_run {
             let run_end = run.offset + run.bytes.len() as u64;
             if run.buffer == allocation.buffer && allocation.offset >= run_end {
                 // The gap is the alignment padding between allocations.
@@ -205,6 +250,10 @@ impl<'a, PipelineKey: Copy + Eq + Hash> RenderPassCore<'a, PipelineKey> {
             wgpu,
             bind_group_cache: &mut gfx.bind_group_cache,
             uniform_arena: &mut gfx.uniform_arena,
+            draw_storage_arena: &mut gfx.draw_storage_arena,
+            draw_storage: None,
+            planned_draw_count: 0,
+            draw_storage_bound: false,
             pass,
             pipeline_cache: &mut gfx.pipeline_cache,
             sampler_cache: &mut gfx.sampler_cache,
@@ -315,6 +364,85 @@ impl<'a, PipelineKey: Copy + Eq + Hash> RenderPassCore<'a, PipelineKey> {
         allocation
     }
 
+    /// Sets how many plain draws the canvas will make, to size the per-draw uniform array when
+    /// the first one comes (`bind_draw_uniforms`). Canvases without plain draws allocate nothing.
+    pub fn plan_draw_storage(&mut self, plain_draw_count: usize) {
+        self.planned_draw_count = plain_draw_count;
+    }
+
+    /// Creates a per-draw uniform array for `draw_count` entries of `stride` bytes, at most as
+    /// many as fit in one storage binding.
+    fn reserve_draw_storage(&mut self, draw_count: usize, stride: u64) {
+        let binding_limit = self.wgpu.device.limits().max_storage_buffer_binding_size;
+        let entries_per_binding = (binding_limit / stride).max(1);
+        let capacity =
+            u32::try_from((draw_count.max(1) as u64).min(entries_per_binding)).unwrap_or(u32::MAX);
+        let allocation = self
+            .draw_storage_arena
+            .allocate(&self.wgpu.device, u64::from(capacity) * stride);
+        let layout = draw_storage_layout(&self.wgpu.device, self.bind_group_cache);
+        // Not through the bind group cache: the size changes from frame to frame, so cached
+        // groups would pile up.
+        let bind_group = self
+            .wgpu
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &allocation.buffer,
+                        offset: allocation.offset,
+                        size: std::num::NonZeroU64::new(u64::from(capacity) * stride),
+                    }),
+                }],
+            });
+        self.draw_storage = Some(DrawStorage {
+            allocation,
+            stride,
+            capacity,
+            next_index: 0,
+            bind_group,
+        });
+        self.draw_storage_bound = false;
+    }
+
+    /// Adds a plain draw's uniforms to the pass's array, binds the array at group 0 if it isn't
+    /// already, and returns the draw's index: draw it as instance `index..index + 1`.
+    pub fn bind_draw_uniforms(&mut self, bytes: &[u8]) -> u32 {
+        let stride = bytes.len() as u64;
+        let needs_room = self.draw_storage.as_ref().is_none_or(|storage| {
+            storage.next_index == storage.capacity || storage.stride != stride
+        });
+        if needs_room {
+            // The first plain draw, or more than fit: a new array (earlier draws keep theirs).
+            let capacity = self
+                .draw_storage
+                .as_ref()
+                .map_or(self.planned_draw_count, |storage| {
+                    storage.capacity as usize * 2
+                });
+            self.reserve_draw_storage(capacity, stride);
+        }
+        let storage = self
+            .draw_storage
+            .as_mut()
+            .expect("reserved above when missing");
+        let index = storage.next_index;
+        storage.next_index += 1;
+        let entry = ArenaAllocation {
+            buffer: storage.allocation.buffer.clone(),
+            offset: storage.allocation.offset + u64::from(index) * storage.stride,
+        };
+        if !self.draw_storage_bound {
+            self.pass.set_bind_group(0, &storage.bind_group, &[]);
+            self.draw_storage_bound = true;
+        }
+        self.uniform_staging.push(&entry, bytes);
+        index
+    }
+
     /// Binds `binding_size` bytes of `allocation`, starting at `offset`, at group 0.
     pub fn bind_uniform_allocation(
         &mut self,
@@ -347,6 +475,7 @@ impl<'a, PipelineKey: Copy + Eq + Hash> RenderPassCore<'a, PipelineKey> {
         // The dynamic offset selects this draw's part of the arena buffer.
         self.pass
             .set_bind_group(0, &uniform_bind_group, &[offset as u32]);
+        self.draw_storage_bound = false;
     }
 
     /// Binds a mesh's vertex buffer (slot 0) and 32-bit index buffer, unless they're already
@@ -385,14 +514,20 @@ impl<'a, PipelineKey: Copy + Eq + Hash> RenderPassCore<'a, PipelineKey> {
         self.pipeline_key = Some(key);
         let device = &self.wgpu.device;
 
-        let uniform_layout = BindGroupLayoutBuilder::new()
-            .seed(key)
-            .buffer(
-                wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                wgpu::BufferBindingType::Uniform,
-                true,
-            )
-            .create(device, self.bind_group_cache);
+        // Plain draws read an array of per-draw uniforms; instanced and text draws one uniform
+        // struct at a dynamic offset.
+        let uniform_layout = if description.draw_storage {
+            draw_storage_layout(device, self.bind_group_cache)
+        } else {
+            BindGroupLayoutBuilder::new()
+                .seed(key)
+                .buffer(
+                    wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    wgpu::BufferBindingType::Uniform,
+                    true,
+                )
+                .create(device, self.bind_group_cache)
+        };
         let texture_layout = BindGroupLayoutBuilder::new()
             .image(wgpu::ShaderStages::FRAGMENT)
             .sampler(wgpu::ShaderStages::FRAGMENT)

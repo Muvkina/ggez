@@ -25,12 +25,18 @@ pub struct InternalCanvas3d<'a> {
 }
 
 impl<'a> InternalCanvas3d<'a> {
-    pub(crate) fn new(gfx: &'a mut GraphicsContext, target: PassTarget<'a>) -> GameResult<Self> {
+    /// `plain_draw_count` (the canvas's `Draw3d::Mesh` draws) sizes the per-draw uniform array.
+    pub(crate) fn new(
+        gfx: &'a mut GraphicsContext,
+        target: PassTarget<'a>,
+        plain_draw_count: usize,
+    ) -> GameResult<Self> {
         // Cloned first: shader modules are reference-counted, and `begin` borrows `gfx` for `'a`.
         let draw_module = gfx.draw_shader_3d.clone();
         let instance_module = gfx.instance_shader_3d.clone();
         let instance_unordered_module = gfx.instance_unordered_shader_3d.clone();
-        let (core, _text_resources) = RenderPassCore::begin(gfx, target)?;
+        let (mut core, _text_resources) = RenderPassCore::begin(gfx, target)?;
+        core.plan_draw_storage(plain_draw_count);
         Ok(InternalCanvas3d {
             core,
             alpha_mode: AlphaMode::default(),
@@ -60,14 +66,16 @@ impl<'a> InternalCanvas3d<'a> {
         let srgb_color = Vec4::from_array(param.color.into());
         let uniforms =
             MeshUniforms3d::new(&param, srgb_color, self.core.transform, self.alpha_mode);
-        self.core.bind_uniforms(
-            uniforms.as_std140().as_bytes(),
-            MeshUniforms3d::std140_size_static() as u64,
-        );
+        let draw_index = self
+            .core
+            .bind_draw_uniforms(uniforms.as_std140().as_bytes());
 
         self.core
             .set_mesh_buffers(&mesh.vert_buffer, &mesh.ind_buffer);
-        self.core.pass.draw_indexed(0..mesh.ind_len as _, 0, 0..1);
+        // The instance index selects this draw's uniforms in the array (`draw3d.wgsl`).
+        self.core
+            .pass
+            .draw_indexed(0..mesh.ind_len as _, 0, draw_index..draw_index + 1);
     }
 
     pub fn draw_mesh_instances(
@@ -127,6 +135,7 @@ impl<'a> InternalCanvas3d<'a> {
             default_vertex_shader: default_shader.clone(),
             default_fragment_shader: default_shader,
             instanced: matches!(shader_type, ShaderType3d::Instance { .. }),
+            draw_storage: shader_type == ShaderType3d::Draw,
             // Opaque and alpha-tested (discard) meshes are drawn without blending.
             blend: match self.alpha_mode {
                 AlphaMode::Blend { blend_mode } => Some(blend_mode),

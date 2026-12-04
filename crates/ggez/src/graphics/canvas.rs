@@ -405,7 +405,12 @@ impl Canvas {
     }
 
     fn finalize(&mut self, gfx: &mut GraphicsContext) -> GameResult {
-        let mut canvas = InternalCanvas::new(gfx, self.common.pass_target(None))?;
+        let plain_draw_count = self
+            .draws
+            .iter()
+            .filter(|draw| matches!(draw.draw, Draw::Mesh { .. }))
+            .count();
+        let mut canvas = InternalCanvas::new(gfx, self.common.pass_target(None), plain_draw_count)?;
 
         // Apply the canvas's current state first, then only what changes between draws.
         let initial_state = self.current_state();

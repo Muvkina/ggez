@@ -352,8 +352,16 @@ impl Canvas3d {
     }
 
     fn finalize(&mut self, gfx: &mut GraphicsContext) -> GameResult {
-        let mut canvas =
-            InternalCanvas3d::new(gfx, self.common.pass_target(Some(&self.target_depth)))?;
+        let plain_draw_count = self
+            .draws
+            .iter()
+            .filter(|draw| matches!(draw.draw, Draw3d::Mesh { .. }))
+            .count();
+        let mut canvas = InternalCanvas3d::new(
+            gfx,
+            self.common.pass_target(Some(&self.target_depth)),
+            plain_draw_count,
+        )?;
 
         // Apply the canvas's current state first, then only what changes between draws.
         let initial_state = self.current_state();

@@ -24,12 +24,13 @@ impl GrowingBufferArena {
         }
     }
 
+    /// Allocates `size` bytes (rounded up to the alignment). An allocation bigger than the
+    /// arena's buffer size gets a buffer of its own size, which later allocations reuse.
     pub fn allocate(&mut self, device: &wgpu::Device, size: u64) -> ArenaAllocation {
         let size = align(self.alignment, size);
-        assert!(size <= self.desc.size);
 
         for (buffer, cursor) in &mut self.buffers {
-            if size <= self.desc.size - *cursor {
+            if size <= buffer.size() - *cursor {
                 let offset = *cursor;
                 *cursor += size;
                 return ArenaAllocation {
@@ -39,19 +40,29 @@ impl GrowingBufferArena {
             }
         }
 
-        self.grow(device);
+        self.grow(device, size);
         self.allocate(device, size)
     }
 
-    /// This frees **all** the allocations at once.
+    /// This frees **all** the allocations at once. A buffer bigger than the arena's usual size
+    /// (made for one big allocation) is dropped if nothing used it since the last `free`, so a
+    /// single huge frame doesn't keep its memory for the rest of the program.
     pub fn free(&mut self) {
+        let usual_size = self.desc.size;
+        self.buffers
+            .retain(|(buffer, cursor)| buffer.size() <= usual_size || *cursor > 0);
         for (_, cursor) in &mut self.buffers {
             *cursor = 0;
         }
     }
 
-    fn grow(&mut self, device: &wgpu::Device) {
-        self.buffers.push((device.create_buffer(&self.desc), 0));
+    /// Adds a buffer that fits at least `size` bytes.
+    fn grow(&mut self, device: &wgpu::Device, size: u64) {
+        let descriptor = wgpu::BufferDescriptor {
+            size: self.desc.size.max(size),
+            ..self.desc.clone()
+        };
+        self.buffers.push((device.create_buffer(&descriptor), 0));
     }
 }
 
