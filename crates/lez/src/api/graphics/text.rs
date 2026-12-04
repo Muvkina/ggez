@@ -7,7 +7,7 @@ use mlua::{Result as LuaResult, UserData, UserDataMethods, Value};
 use super::GraphicsApi;
 use crate::api::context::ContextHandle;
 use crate::error::GameResultExt;
-use crate::values::{LTextFragment, check_text_scale, conversion_error, text_align};
+use crate::values::{LBool, LTextFragment, check_text_scale, conversion_error, text_align};
 
 /// A ggez `Text`.
 #[derive(Clone)]
@@ -46,8 +46,8 @@ impl UserData for LText {
             Ok(())
         });
         // Whether lines wrap at the bounds' width (default true).
-        methods.add_method_mut("set_wrap", |_lua, this, wrap: bool| {
-            this.0.set_wrap(wrap);
+        methods.add_method_mut("set_wrap", |_lua, this, wrap: LBool| {
+            this.0.set_wrap(wrap.0);
             Ok(())
         });
         // Alignment relative to the draw position: with "Middle", the text is centered on it

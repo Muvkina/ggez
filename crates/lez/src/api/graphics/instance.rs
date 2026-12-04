@@ -8,7 +8,7 @@ use ggez::graphics::InstanceArray;
 use mlua::{Error as LuaError, Result as LuaResult, UserData, UserDataMethods, UserDataRef};
 
 use super::{GraphicsApi, LImage, LMesh};
-use crate::values::{LDrawParam, LRect};
+use crate::values::{LBool, LDrawParam, LRect};
 #[cfg(feature = "3d")]
 use {super::LMesh3d, crate::values::LDrawParam3d, ggez::graphics::InstanceArray3d};
 
@@ -97,11 +97,11 @@ pub(super) fn add_graphics_methods(methods: &mut impl UserDataMethods<GraphicsAp
     // `canvas:draw_instanced_mesh`.
     methods.add_method(
         "new_instance_array",
-        |_lua, graphics, (image, ordered): (Option<UserDataRef<LImage>>, Option<bool>)| {
+        |_lua, graphics, (image, ordered): (Option<UserDataRef<LImage>>, Option<LBool>)| {
             // `Image` clones are cheap handles to the same GPU texture.
             let image = image.map(|image| image.0.clone());
             graphics.0.with(|ctx| {
-                LInstanceArray(if ordered.unwrap_or(false) {
+                LInstanceArray(if ordered.is_some_and(|ordered| ordered.0) {
                     InstanceArray::new_ordered(ctx, image)
                 } else {
                     InstanceArray::new(ctx, image)
@@ -120,7 +120,7 @@ pub(super) fn add_graphics_methods(methods: &mut impl UserDataMethods<GraphicsAp
          (mesh, image, ordered): (
             UserDataRef<LMesh3d>,
             Option<UserDataRef<LImage>>,
-            Option<bool>,
+            Option<LBool>,
         )| {
             // ggez uses only the array's image, so the mesh's texture is passed on here.
             let image = image
@@ -129,7 +129,7 @@ pub(super) fn add_graphics_methods(methods: &mut impl UserDataMethods<GraphicsAp
             // Mesh3d clones share the GPU buffers.
             let mesh = mesh.0.clone();
             graphics.0.with(|ctx| {
-                LInstanceArray3d(if ordered.unwrap_or(false) {
+                LInstanceArray3d(if ordered.is_some_and(|ordered| ordered.0) {
                     InstanceArray3d::new_ordered(ctx, image, mesh)
                 } else {
                     InstanceArray3d::new(ctx, image, mesh)

@@ -38,6 +38,25 @@ pub use uniforms::{LUniformLayout, uniform_value};
 
 use mlua::{Error as LuaError, Result as LuaResult, Table, Value};
 
+/// A boolean argument or option. mlua's own `bool` conversion treats every value except `nil`
+/// and `false` as `true`, so `vsync = "no"` would turn vsync on; this accepts only `true` and
+/// `false` (wrap it in `Option` for "not given").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LBool(pub bool);
+
+impl mlua::FromLua for LBool {
+    fn from_lua(value: Value, _lua: &mlua::Lua) -> LuaResult<Self> {
+        match value {
+            Value::Boolean(flag) => Ok(LBool(flag)),
+            other => Err(LuaError::FromLuaConversionError {
+                from: other.type_name(),
+                to: "boolean".into(),
+                message: Some("expected true or false".into()),
+            }),
+        }
+    }
+}
+
 /// Reads an optional number field from `table`, using `default` when the field is missing.
 pub(crate) fn read_number(table: &Table, key: &str, default: f32) -> LuaResult<f32> {
     Ok(table.get::<Option<f32>>(key)?.unwrap_or(default))
@@ -74,4 +93,34 @@ pub(crate) fn reject_unknown_keys(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mlua::Lua;
+
+    #[test]
+    fn booleans_are_strict() {
+        let lua = Lua::new();
+        assert_eq!(
+            lua.load("return true").eval::<LBool>().unwrap(),
+            LBool(true)
+        );
+        assert_eq!(
+            lua.load("return false").eval::<LBool>().unwrap(),
+            LBool(false)
+        );
+        assert_eq!(
+            lua.load("return nil").eval::<Option<LBool>>().unwrap(),
+            None
+        );
+        for not_a_boolean in ["return 'yes'", "return 1", "return 0", "return {}"] {
+            let error = lua.load(not_a_boolean).eval::<LBool>().unwrap_err();
+            assert!(
+                error.to_string().contains("expected true or false"),
+                "{error}"
+            );
+        }
+    }
 }

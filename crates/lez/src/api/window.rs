@@ -6,7 +6,7 @@ use mlua::{Table, UserData, UserDataFields, UserDataMethods};
 
 use super::context::{ContextHandle, add_namespace};
 use crate::error::GameResultExt;
-use crate::values::{LFullscreenType, LRect, merge_window_mode};
+use crate::values::{LBool, LFullscreenType, LRect, merge_window_mode};
 
 /// The `ctx.window` namespace. Sizes and positions are in physical pixels.
 pub(crate) struct WindowApi(ContextHandle);
@@ -27,9 +27,9 @@ impl UserData for WindowApi {
         methods.add_method("set_title", |_lua, this, title: String| {
             this.0.with(|ctx| ctx.gfx.set_window_title(&title))
         });
-        methods.add_method("set_resizable", |_lua, this, resizable: bool| {
+        methods.add_method("set_resizable", |_lua, this, resizable: LBool| {
             this.0
-                .with_mut(|ctx| ctx.gfx.set_resizable(resizable))?
+                .with_mut(|ctx| ctx.gfx.set_resizable(resizable.0))?
                 .lua()
         });
         methods.add_method(

@@ -19,7 +19,7 @@ use crate::api::graphics::check_sample_count;
 use crate::error::game_err;
 use crate::require::chunk_name_for;
 use crate::values::value_types::add_value_types;
-use crate::values::{merge_window_mode, reject_unknown_keys};
+use crate::values::{LBool, merge_window_mode, reject_unknown_keys};
 
 /// Where the settings file lives in the project.
 pub const CONF_SCRIPT_PATH: &str = "/conf.luau";
@@ -110,11 +110,11 @@ fn merge_window_setup(
     if let Some(icon) = window_table.get::<Option<String>>("icon")? {
         window_setup.icon = icon;
     }
-    if let Some(vsync) = window_table.get::<Option<bool>>("vsync")? {
-        window_setup.vsync = vsync;
+    if let Some(vsync) = window_table.get::<Option<LBool>>("vsync")? {
+        window_setup.vsync = vsync.0;
     }
-    if let Some(srgb) = window_table.get::<Option<bool>>("srgb")? {
-        window_setup.srgb = srgb;
+    if let Some(srgb) = window_table.get::<Option<LBool>>("srgb")? {
+        window_setup.srgb = srgb.0;
     }
     if let Some(samples) = window_table.get::<Option<u32>>("samples")? {
         window_setup.samples = match check_sample_count(samples)? {

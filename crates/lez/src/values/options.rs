@@ -9,7 +9,7 @@ use ggez::input::mouse::CursorIcon;
 use ggez::winit::dpi::LogicalSize;
 use mlua::{Error as LuaError, FromLua, Lua, LuaSerdeExt, Result as LuaResult, Table, Value};
 
-use crate::values::{LVec2, conversion_error, reject_unknown_keys};
+use crate::values::{LBool, LVec2, conversion_error, reject_unknown_keys};
 
 /// The fields `merge_window_mode` reads; anything else in the table is an error.
 const WINDOW_MODE_KEYS: [&str; 14] = [
@@ -78,17 +78,17 @@ pub fn merge_window_mode(table: &Table, mut window_mode: WindowMode) -> LuaResul
     if let Some(height) = table.get::<Option<f32>>("height")? {
         window_mode.height = height;
     }
-    if let Some(maximized) = table.get::<Option<bool>>("maximized")? {
-        window_mode.maximized = maximized;
+    if let Some(maximized) = table.get::<Option<LBool>>("maximized")? {
+        window_mode.maximized = maximized.0;
     }
     if let Some(fullscreen_type) = table.get::<Option<LFullscreenType>>("fullscreen_type")? {
         window_mode.fullscreen_type = fullscreen_type.0;
     }
-    if let Some(borderless) = table.get::<Option<bool>>("borderless")? {
-        window_mode.borderless = borderless;
+    if let Some(borderless) = table.get::<Option<LBool>>("borderless")? {
+        window_mode.borderless = borderless.0;
     }
-    if let Some(transparent) = table.get::<Option<bool>>("transparent")? {
-        window_mode.transparent = transparent;
+    if let Some(transparent) = table.get::<Option<LBool>>("transparent")? {
+        window_mode.transparent = transparent.0;
     }
     if let Some(min_width) = table.get::<Option<f32>>("min_width")? {
         window_mode.min_width = min_width;
@@ -102,16 +102,16 @@ pub fn merge_window_mode(table: &Table, mut window_mode: WindowMode) -> LuaResul
     if let Some(max_height) = table.get::<Option<f32>>("max_height")? {
         window_mode.max_height = max_height;
     }
-    if let Some(resizable) = table.get::<Option<bool>>("resizable")? {
-        window_mode.resizable = resizable;
+    if let Some(resizable) = table.get::<Option<LBool>>("resizable")? {
+        window_mode.resizable = resizable.0;
     }
-    if let Some(visible) = table.get::<Option<bool>>("visible")? {
-        window_mode.visible = visible;
+    if let Some(visible) = table.get::<Option<LBool>>("visible")? {
+        window_mode.visible = visible.0;
     }
     if let Some(resize_on_scale_factor_change) =
-        table.get::<Option<bool>>("resize_on_scale_factor_change")?
+        table.get::<Option<LBool>>("resize_on_scale_factor_change")?
     {
-        window_mode.resize_on_scale_factor_change = resize_on_scale_factor_change;
+        window_mode.resize_on_scale_factor_change = resize_on_scale_factor_change.0;
     }
     if let Some(logical_size) = table.get::<Option<LVec2>>("logical_size")? {
         window_mode.logical_size = Some(LogicalSize::new(logical_size.0.x, logical_size.0.y));

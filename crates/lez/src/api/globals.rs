@@ -3,7 +3,7 @@
 use mlua::{Lua, Result as LuaResult, Value};
 
 use crate::values::value_types::add_value_types;
-use crate::values::{decode_json, encode_json};
+use crate::values::{LBool, decode_json, encode_json};
 
 /// Creates the global `ggez` table: the value types (`ggez.Vec2`, `ggez.Rect`, `ggez.Mat4`, ...,
 /// see `values/value_types.rs`) and the JSON functions. The table itself is
@@ -18,8 +18,8 @@ pub(crate) fn register(lua: &Lua) -> LuaResult<()> {
 
 /// `ggez.json_encode(value, pretty?)` -> JSON text, e.g. for saving a table with `ctx.fs:write`.
 /// Value types are written as their fields; read them back with `ggez.Vec2.from(...)` and so on.
-fn json_encode(lua: &Lua, (value, pretty): (Value, Option<bool>)) -> LuaResult<String> {
-    encode_json(lua, value, pretty.unwrap_or(false))
+fn json_encode(lua: &Lua, (value, pretty): (Value, Option<LBool>)) -> LuaResult<String> {
+    encode_json(lua, value, pretty.is_some_and(|pretty| pretty.0))
 }
 
 /// `ggez.json_decode(text)` -> the decoded value (`null` becomes `nil`).

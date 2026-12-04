@@ -10,7 +10,7 @@ use mlua::{
 
 use super::context::{ContextHandle, add_namespace};
 use crate::error::GameResultExt;
-use crate::values::LVec3;
+use crate::values::{LBool, LVec3};
 
 /// The file contents of a sound, loaded once. Cloning is cheap (shared bytes), so one
 /// `SoundData` can feed many sources, e.g. overlapping sound effects.
@@ -160,8 +160,8 @@ fn add_source_methods<Wrapper: SourceSlot, Methods: UserDataMethods<Wrapper>>(
         Ok(())
     });
     // Takes effect on the next `play()`.
-    methods.add_method_mut("set_repeat", |_lua, this, repeat: bool| {
-        active_source_mut(this.slot_mut())?.set_repeat(repeat);
+    methods.add_method_mut("set_repeat", |_lua, this, repeat: LBool| {
+        active_source_mut(this.slot_mut())?.set_repeat(repeat.0);
         Ok(())
     });
     // Playback speed ratio; takes effect on the next `play()`.

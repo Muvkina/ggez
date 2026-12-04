@@ -8,7 +8,7 @@ use mlua::{UserData, UserDataMethods};
 #[cfg(feature = "3d")]
 use {
     super::LImage,
-    crate::values::LVec3,
+    crate::values::{LBool, LVec3},
     ggez::graphics::{Aabb, Mesh3d, Mesh3dBuilder, Model},
     mlua::UserDataRef,
 };
@@ -231,10 +231,10 @@ pub(super) fn add_graphics_methods_3d(methods: &mut impl UserDataMethods<Graphic
             LVec2,
             f32,
             Option<UserDataRef<LImage>>,
-            Option<bool>,
+            Option<LBool>,
         )| {
             let mut builder = Mesh3dBuilder::new();
-            builder.pyramid(base_size.0, height, invert.unwrap_or(false));
+            builder.pyramid(base_size.0, height, invert.is_some_and(|invert| invert.0));
             build_mesh(graphics, &mut builder, image)
         },
     );
@@ -244,9 +244,9 @@ pub(super) fn add_graphics_methods_3d(methods: &mut impl UserDataMethods<Graphic
         "new_plane",
         |_lua,
          graphics,
-         (size, image, invert): (LVec2, Option<UserDataRef<LImage>>, Option<bool>)| {
+         (size, image, invert): (LVec2, Option<UserDataRef<LImage>>, Option<LBool>)| {
             let mut builder = Mesh3dBuilder::new();
-            builder.plane(size.0, invert.unwrap_or(false));
+            builder.plane(size.0, invert.is_some_and(|invert| invert.0));
             build_mesh(graphics, &mut builder, image)
         },
     );

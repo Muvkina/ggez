@@ -24,8 +24,9 @@ Last status update: 2026-12-02, checked against `crates/lez/src`.
 - [*] **Drift test** between the bindings and `lez.d.luau`
   (`crates/lez/src/api/definition_file_tests.rs`): userdata methods, value types and the `ggez`
   table, both directions. Not covered: `Context`'s fields, argument and return types.
-- [ ] **Bool options accept any value**: mlua converts every non-nil, non-false value to `true`,
-      so `vsync = "yes"` is accepted. luau-lsp catches it through the declared types.
+- [*] **Booleans are strict**: arguments and option fields take only `true` / `false`
+  (`values::LBool`); mlua's own `bool` turned any other value into `true`. `quit_event`'s
+  return value stays lenient (nil or false quits).
 
 ## 0. Infrastructure
 
