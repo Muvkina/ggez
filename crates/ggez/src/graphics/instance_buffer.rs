@@ -23,6 +23,11 @@ pub(crate) struct InstanceBuffer<Param, Uniform> {
     bind_layout: wgpu::BindGroupLayout,
     ordered: bool,
     dirty: AtomicBool,
+    /// The instances changed since the last upload, `changed_start..changed_end`. When only a
+    /// few change (`update`), only those are uploaded. Empty when `changed_start >=
+    /// changed_end`.
+    changed_start: AtomicUsize,
+    changed_end: AtomicUsize,
     capacity: AtomicUsize,
     /// The frame (`GraphicsContext::frame_number`) of the last upload.
     last_upload_frame: AtomicU64,
@@ -62,6 +67,8 @@ impl<Param, Uniform: bytemuck::Pod> InstanceBuffer<Param, Uniform> {
             bind_layout,
             ordered,
             dirty: AtomicBool::new(false),
+            changed_start: AtomicUsize::new(usize::MAX),
+            changed_end: AtomicUsize::new(0),
             capacity: AtomicUsize::new(capacity),
             last_upload_frame: AtomicU64::new(u64::MAX),
             uniforms: Vec::with_capacity(capacity),
@@ -128,27 +135,37 @@ impl<Param, Uniform: bytemuck::Pod> InstanceBuffer<Param, Uniform> {
     }
 
     pub fn set(&mut self, instances: impl IntoIterator<Item = Param>) {
-        self.dirty.store(true, SeqCst);
         self.params.clear();
         self.params.extend(instances);
         self.uniforms.clear();
         let to_uniform = self.to_uniform;
         self.uniforms.extend(self.params.iter().map(to_uniform));
+        self.mark_changed(0, self.params.len());
     }
 
     pub fn push(&mut self, instance: Param) {
-        self.dirty.store(true, SeqCst);
         self.uniforms.push((self.to_uniform)(&instance));
         self.params.push(instance);
+        self.mark_changed(self.params.len() - 1, self.params.len());
     }
 
     pub fn update(&mut self, index: u32, instance: Param) {
         let index = index as usize;
         if index < self.params.len() {
-            self.dirty.store(true, SeqCst);
             self.uniforms[index] = (self.to_uniform)(&instance);
             self.params[index] = instance;
+            self.mark_changed(index, index + 1);
         }
+    }
+
+    /// Adds `start..end` to the instances to upload.
+    fn mark_changed(&mut self, start: usize, end: usize) {
+        // `&mut self`: no other access, so the atomics can be changed directly.
+        *self.dirty.get_mut() = true;
+        let changed_start = self.changed_start.get_mut();
+        *changed_start = (*changed_start).min(start);
+        let changed_end = self.changed_end.get_mut();
+        *changed_end = (*changed_end).max(end);
     }
 
     pub fn clear(&mut self) {
@@ -188,8 +205,11 @@ impl<Param, Uniform: bytemuck::Pod> InstanceBuffer<Param, Uniform> {
             return Ok(());
         }
         let length = self.uniforms.len();
+        let changed_start = self.changed_start.swap(usize::MAX, SeqCst);
+        let changed_end = self.changed_end.swap(0, SeqCst).min(length);
         let uploaded_this_frame = self.last_upload_frame.swap(frame_number, SeqCst) == frame_number;
-        if length > self.capacity() || uploaded_this_frame {
+        let new_buffers = length > self.capacity() || uploaded_this_frame;
+        if new_buffers {
             let capacity = length.max(self.capacity()).max(1);
             let buffers = Self::create_buffers(wgpu, &self.bind_layout, capacity, self.ordered);
             *self.buffer.lock().map_err(|_| GameError::LockError)? = buffers.buffer;
@@ -204,8 +224,18 @@ impl<Param, Uniform: bytemuck::Pod> InstanceBuffer<Param, Uniform> {
             .lock()
             .map_err(|_| GameError::LockError)?
             .clone();
-        wgpu.queue
-            .write_buffer(&buffer, 0, bytemuck::cast_slice(self.uniforms.as_slice()));
+        // New buffers start empty, so they get every instance; otherwise only the changed ones.
+        let upload_range = if new_buffers || changed_start >= changed_end {
+            0..length
+        } else {
+            changed_start..changed_end
+        };
+        let uniform_size = std::mem::size_of::<Uniform>() as u64;
+        wgpu.queue.write_buffer(
+            &buffer,
+            upload_range.start as u64 * uniform_size,
+            bytemuck::cast_slice(&self.uniforms[upload_range]),
+        );
         if self.ordered {
             let indices = self
                 .indices
@@ -233,9 +263,10 @@ impl<Param, Uniform: bytemuck::Pod> InstanceBuffer<Param, Uniform> {
         self.indices = Mutex::new(buffers.indices);
         self.bind_group = Mutex::new(buffers.bind_group);
         self.capacity.store(new_capacity, SeqCst);
-        self.dirty.store(true, SeqCst);
         self.uniforms.truncate(new_capacity);
         self.params.truncate(new_capacity);
+        // The new buffers are empty: every instance has to be uploaded.
+        self.mark_changed(0, self.params.len());
         self.uniforms
             .reserve(new_capacity.saturating_sub(self.uniforms.len()));
         self.params

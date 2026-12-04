@@ -1,6 +1,6 @@
 //! Measures the CPU cost of drawing: `cargo run --release --features 3d --example
 //! draw_benchmark -- <scenario>`, with scenario one of `sprites`, `sprites_alternating`,
-//! `meshes2d`, `text`, `instanced2d`, `cubes3d` or `instanced3d`.
+//! `meshes2d`, `text`, `instanced2d`, `instanced2d_update_few`, `cubes3d` or `instanced3d`.
 //!
 //! Each scenario runs several times per frame and prints the average time to record and finish
 //! its canvas, and the frame time, per run. Vsync is off, but some platforms (macOS) keep it on
@@ -26,6 +26,7 @@ struct Bench {
     circle: Mesh,
     texts: Vec<Text>,
     instances: InstanceArray,
+    update_few_arrays: Vec<InstanceArray>,
     cube: Mesh3d,
     cubes: InstanceArray3d,
     frame: u32,
@@ -47,7 +48,7 @@ impl event::EventHandler for Bench {
         self.last_frame = now;
         let start = Instant::now();
         let time = self.frame as f32 * 0.01;
-        for _ in 0..REPEATS {
+        for repeat in 0..REPEATS {
             match self.scenario.as_str() {
                 "sprites" | "sprites_alternating" => {
                     let alternate = self.scenario == "sprites_alternating";
@@ -88,6 +89,32 @@ impl event::EventHandler for Bench {
                     }));
                     let mut canvas = Canvas::from_frame(ctx, Color::BLACK);
                     canvas.draw(&self.instances, DrawParam::new());
+                    canvas.finish(ctx)?;
+                }
+                "instanced2d_update_few" => {
+                    // 100,000 instances set once; then 100 of them change each frame. Each run has
+                    // its own array: a second change to one array in a frame gets new buffers.
+                    let instances = &mut self.update_few_arrays[repeat as usize];
+                    if instances.instances().is_empty() {
+                        instances.set((0..100_000).map(|index| {
+                            let x = (index % 400) as f32 * 2.0;
+                            let y = (index / 400) as f32 * 2.0;
+                            DrawParam::new()
+                                .dest(Vec2::new(x, y))
+                                .scale(Vec2::splat(0.1))
+                        }));
+                    }
+                    for index in 0..100_u32 {
+                        let moved_index = (self.frame * 100 + index) % 100_000;
+                        instances.update(
+                            moved_index,
+                            DrawParam::new()
+                                .dest(Vec2::new(time * 10.0, index as f32))
+                                .scale(Vec2::splat(0.1)),
+                        );
+                    }
+                    let mut canvas = Canvas::from_frame(ctx, Color::BLACK);
+                    canvas.draw(&*instances, DrawParam::new());
                     canvas.finish(ctx)?;
                 }
                 "cubes3d" => {
@@ -168,6 +195,9 @@ fn main() -> GameResult {
                 .map(|index| Text::new(format!("t{index}")))
                 .collect(),
             instances: InstanceArray::new(ctx, None),
+            update_few_arrays: (0..REPEATS)
+                .map(|_| InstanceArray::new(ctx, None))
+                .collect(),
             cubes: InstanceArray3d::new(ctx, None, cube.clone()),
             cube,
             scenario: scenario.clone(),

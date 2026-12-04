@@ -131,6 +131,9 @@
 - `InstanceArray3d` instances are 80 bytes instead of 144 (the unused per-instance camera matrix
   is gone), so changing 100,000 instances costs about 30% less. Custom 3D instance shaders must
   drop `camera_transform` from their per-instance struct.
+- Instance arrays upload only the instances changed since the last upload (`push`, `update`),
+  as one range: changing 100 neighboring instances of 100,000 costs about 0.2 ms instead of
+  0.8 ms. Changes spread across the whole array still upload all of it.
 - Instance arrays reuse their GPU buffers when they're big enough, instead of creating new ones
   on every change (a second change within one frame still gets new buffers, so earlier draws in
   that frame keep their data).
