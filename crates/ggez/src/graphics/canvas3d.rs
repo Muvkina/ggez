@@ -69,6 +69,9 @@ pub struct Canvas3d {
     pub(crate) defaults: DefaultResources3d,
     common: CanvasCommon,
     draws: Vec<DrawCommand3d>,
+    /// The distinct draw states, in recording order; each draw refers to one by index (see
+    /// `Canvas::states`).
+    states: Vec<DrawState3d>,
     alpha_mode: AlphaMode,
     sort_by: fn(&DrawParam3d, &DrawParam3d) -> Ordering,
     target_depth: Image,
@@ -151,6 +154,7 @@ impl Canvas3d {
             defaults: DefaultResources3d::new(gfx),
             common: CanvasCommon::new(target, resolve, clear),
             draws: vec![],
+            states: vec![],
             alpha_mode: AlphaMode::default(),
             sort_by: |first, second| first.z.cmp(&second.z),
             target_depth,
@@ -326,8 +330,18 @@ impl Canvas3d {
 
     #[inline]
     pub(crate) fn push_draw(&mut self, draw: Draw3d, param: DrawParam3d) {
-        let state = self.current_state();
-        self.draws.push(DrawCommand3d { state, draw, param });
+        let unchanged = self.states.last().is_some_and(|last_state| {
+            last_state.shared == self.common.state && last_state.alpha_mode == self.alpha_mode
+        });
+        if !unchanged {
+            self.states.push(self.current_state());
+        }
+        let state_index = self.states.len() - 1;
+        self.draws.push(DrawCommand3d {
+            state_index,
+            draw,
+            param,
+        });
     }
 
     fn current_state(&self) -> DrawState3d {
@@ -342,9 +356,10 @@ impl Canvas3d {
             InternalCanvas3d::new(gfx, self.common.pass_target(Some(&self.target_depth)))?;
 
         // Apply the canvas's current state first, then only what changes between draws.
-        let mut state = self.current_state();
-        state.shared.apply(None, &mut canvas);
-        canvas.set_alpha_mode(state.alpha_mode);
+        let initial_state = self.current_state();
+        initial_state.shared.apply(None, &mut canvas);
+        canvas.set_alpha_mode(initial_state.alpha_mode);
+        let mut applied_index: Option<usize> = None;
 
         canvas_state::sort_draws(
             &mut self.draws,
@@ -353,9 +368,13 @@ impl Canvas3d {
         );
 
         for draw in &self.draws {
-            draw.state.shared.apply(Some(&state.shared), &mut canvas);
-            canvas.set_alpha_mode(draw.state.alpha_mode);
-            state = draw.state.clone();
+            if applied_index != Some(draw.state_index) {
+                let previous = applied_index.map_or(&initial_state, |index| &self.states[index]);
+                let next = &self.states[draw.state_index];
+                next.shared.apply(Some(&previous.shared), &mut canvas);
+                canvas.set_alpha_mode(next.alpha_mode);
+                applied_index = Some(draw.state_index);
+            }
 
             match &draw.draw {
                 Draw3d::Mesh { mesh } => {
@@ -414,7 +433,8 @@ pub(crate) enum Draw3d {
 // Stores *everything* you need to know to draw something.
 #[derive(Debug)]
 pub(crate) struct DrawCommand3d {
-    pub(crate) state: DrawState3d,
+    /// Index into `Canvas3d::states`.
+    pub(crate) state_index: usize,
     pub(crate) param: DrawParam3d,
     pub(crate) draw: Draw3d,
 }

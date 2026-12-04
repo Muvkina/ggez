@@ -31,6 +31,9 @@ pub struct Canvas {
     pub(crate) frame_number: u64,
     common: CanvasCommon,
     draws: Vec<DrawCommand>,
+    /// The distinct draw states, in recording order; each draw refers to one by index, so
+    /// consecutive draws with the same state share it instead of each cloning it.
+    states: Vec<DrawState>,
     text_shader: Shader,
     text_params: Option<ShaderParamsBinding>,
     blend_mode: BlendMode,
@@ -116,6 +119,7 @@ impl Canvas {
             frame_number: gfx.frame_number,
             common: CanvasCommon::new(target, resolve, clear),
             draws: vec![],
+            states: vec![],
             text_shader: default_text_shader(),
             text_params: None,
             blend_mode: BlendMode::ALPHA,
@@ -366,8 +370,28 @@ impl Canvas {
 
     #[inline]
     pub(crate) fn push_draw(&mut self, draw: Draw, param: DrawParam) {
-        let state = self.current_state();
-        self.draws.push(DrawCommand { state, draw, param });
+        let unchanged = self
+            .states
+            .last()
+            .is_some_and(|last_state| self.state_is(last_state));
+        if !unchanged {
+            self.states.push(self.current_state());
+        }
+        let state_index = self.states.len() - 1;
+        self.draws.push(DrawCommand {
+            state_index,
+            draw,
+            param,
+        });
+    }
+
+    /// Whether `state` is the canvas's current state, compared in place (no clones).
+    fn state_is(&self, state: &DrawState) -> bool {
+        state.shared == self.common.state
+            && state.text_shader == self.text_shader
+            && state.text_params == self.text_params
+            && state.blend_mode == self.blend_mode
+            && state.premul_text == self.premul_text
     }
 
     fn current_state(&self) -> DrawState {
@@ -384,8 +408,9 @@ impl Canvas {
         let mut canvas = InternalCanvas::new(gfx, self.common.pass_target(None))?;
 
         // Apply the canvas's current state first, then only what changes between draws.
-        let mut state = self.current_state();
-        Self::apply_state(&mut canvas, &state, None);
+        let initial_state = self.current_state();
+        Self::apply_state(&mut canvas, &initial_state, None);
+        let mut applied_index: Option<usize> = None;
 
         canvas_state::sort_draws(
             &mut self.draws,
@@ -394,8 +419,11 @@ impl Canvas {
         );
 
         for draw in &self.draws {
-            Self::apply_state(&mut canvas, &draw.state, Some(&state));
-            state = draw.state.clone();
+            if applied_index != Some(draw.state_index) {
+                let previous = applied_index.map_or(&initial_state, |index| &self.states[index]);
+                Self::apply_state(&mut canvas, &self.states[draw.state_index], Some(previous));
+                applied_index = Some(draw.state_index);
+            }
 
             match &draw.draw {
                 Draw::Mesh { mesh, image, scale } => {
@@ -470,7 +498,8 @@ pub(crate) enum Draw {
 // Stores *everything* you need to know to draw something.
 #[derive(Debug)]
 struct DrawCommand {
-    state: DrawState,
+    /// Index into `Canvas::states`.
+    state_index: usize,
     param: DrawParam,
     draw: Draw,
 }
