@@ -5,6 +5,8 @@
 //! doesn't define is skipped.
 
 use ggez::event::{ErrorOrigin, EventHandler};
+use ggez::input::gamepad::GamepadId;
+use ggez::input::gamepad::gilrs::{Axis as GamepadAxis, Button as GamepadButton};
 use ggez::input::keyboard::KeyInput;
 use ggez::input::mouse::MouseButton;
 use ggez::winit::keyboard::PhysicalKey;
@@ -12,7 +14,7 @@ use ggez::{Context, GameError, GameResult};
 use mlua::{FromLuaMulti, Function, IntoLuaMulti, Lua, LuaSerdeExt, MultiValue, Value};
 
 use crate::error::{describe_error, game_err};
-use crate::values::logical_key_name;
+use crate::values::{gamepad_axis_name, gamepad_button_name, logical_key_name};
 
 /// Runs a loaded script: each ggez event calls the global Lua function of the same name.
 pub struct LuaGame {
@@ -144,6 +146,46 @@ impl EventHandler for LuaGame {
         let logical_name =
             logical_key_name(&self.lua, &input.event.logical_key).map_err(game_err)?;
         self.call_hook(ctx, "key_up_event", (key_name, logical_name))
+    }
+
+    fn gamepad_button_down_event(
+        &mut self,
+        ctx: &mut Context,
+        button: GamepadButton,
+        id: GamepadId,
+    ) -> GameResult {
+        self.call_hook(
+            ctx,
+            "gamepad_button_down_event",
+            (gamepad_button_name(button), id.index()),
+        )
+    }
+
+    fn gamepad_button_up_event(
+        &mut self,
+        ctx: &mut Context,
+        button: GamepadButton,
+        id: GamepadId,
+    ) -> GameResult {
+        self.call_hook(
+            ctx,
+            "gamepad_button_up_event",
+            (gamepad_button_name(button), id.index()),
+        )
+    }
+
+    fn gamepad_axis_event(
+        &mut self,
+        ctx: &mut Context,
+        axis: GamepadAxis,
+        value: f32,
+        id: GamepadId,
+    ) -> GameResult {
+        self.call_hook(
+            ctx,
+            "gamepad_axis_event",
+            (gamepad_axis_name(axis), value, id.index()),
+        )
     }
 
     fn mouse_button_down_event(

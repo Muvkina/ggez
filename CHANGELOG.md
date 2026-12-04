@@ -6,6 +6,7 @@
   with `add_field(name, UniformType)`, offsets following WGSL's uniform rules),
   `DynamicShaderParams` (`set(name, UniformValue)`, then `upload`) and `UniformValue`.
 - `GameError::ShaderCompileError` and `GameError::ShaderParamsError`.
+- `GamepadId::index()`: the id as a number, e.g. for scripts.
 - `GraphicsContext::window_mode()` returns the current window mode.
 - `Filesystem::mount_first`, and `is_resource_file`, `is_resource_dir`, `read_resource` and
   `read_resource_dir`, which only search the game's own files (not the user data/config folders).

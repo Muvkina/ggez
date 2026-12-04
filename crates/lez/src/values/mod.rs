@@ -28,8 +28,9 @@ pub use math::{LMat4, LQuat, LRect, LVec2, LVec3};
 #[cfg(feature = "3d")]
 pub(crate) use names::{alpha_mode, alpha_mode_values};
 pub(crate) use names::{
-    blend_mode, blend_mode_name, key_code, logical_key, logical_key_name, modifier, mouse_button,
-    sampler, text_align, uniform_type,
+    blend_mode, blend_mode_name, gamepad_axis, gamepad_axis_name, gamepad_button,
+    gamepad_button_name, key_code, logical_key, logical_key_name, modifier, mouse_button, sampler,
+    text_align, uniform_type,
 };
 pub use options::{LCursorIcon, LFullscreenType, merge_window_mode};
 pub use text_fragment::{LTextFragment, check_text_scale};

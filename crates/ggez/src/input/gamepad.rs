@@ -14,6 +14,15 @@ pub use gilrs::{self, Event, Gamepad, Gilrs};
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GamepadId(pub(crate) gilrs::GamepadId);
 
+impl GamepadId {
+    /// The id as a number, stable while the gamepad stays connected (for example to hand to a
+    /// script). Find the gamepad again by comparing it with the ids from
+    /// [`GamepadContext::gamepads`].
+    pub fn index(self) -> usize {
+        usize::from(self.0)
+    }
+}
+
 use crate::context::Context;
 use crate::error::GameResult;
 

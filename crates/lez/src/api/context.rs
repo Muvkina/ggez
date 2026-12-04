@@ -14,7 +14,7 @@ use mlua::{
     Value,
 };
 
-use super::{audio, fs, graphics, input, time, window};
+use super::{audio, fs, gamepad, graphics, input, time, window};
 use crate::values::conversion_error;
 
 /// A handle to the ctx userdata.
@@ -71,6 +71,7 @@ pub(crate) fn register(lua: &Lua) -> LuaResult<()> {
         graphics::add_context_fields(registry);
         audio::add_context_fields(registry);
         fs::add_context_fields(registry);
+        gamepad::add_context_fields(registry);
         // The only method directly on ctx: it ends the game, not one feature's concern.
         registry.add_method_mut("request_quit", |_lua, ctx, ()| {
             ctx.request_quit();

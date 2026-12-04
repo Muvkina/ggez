@@ -20,7 +20,6 @@ Last status update: 2026-12-02, checked against `crates/lez/src`.
 
 ## Open issues
 
-- [ ] **Gamepad events and state** need a Lua mapping for gilrs gamepad IDs (section 6).
 - [ ] **Hot reload must clear the `require` cache** (PLAN Phase 5, `lez_reload_script`).
 - [ ] **No drift test yet** between the bindings and `lez.d.luau` (PLAN "Verification").
 - [ ] **Bool options accept any value**: mlua converts every non-nil, non-false value to `true`,
@@ -60,8 +59,8 @@ Last status update: 2026-12-02, checked against `crates/lez/src`.
 - [*] P2 `raw_mouse_motion_event(ctx, dx, dy)`
 - [*] Errors: printed with hook name and traceback (`on_error`), then ggez's default (close)
 - [ ] P2 `touch_event`: stays ggez's mouse emulation until PLAN Phase 2 (`touch_event(ctx, touch)`)
-- [ ] P2 `gamepad_button_down_event` / `gamepad_button_up_event` / `gamepad_axis_event`. Deferred
-      with section 6.
+- [*] P2 `gamepad_button_down_event(ctx, button, id)` / `gamepad_button_up_event` /
+  `gamepad_axis_event(ctx, axis, value, id)`
 
 ## 2. Context
 
@@ -98,15 +97,18 @@ Last status update: 2026-12-02, checked against `crates/lez/src`.
 - [*] P2 `raw_delta()`. Deferred: `raw_mouse_motion_event` covers it; add if needed.
 - [ ] Skip: `handle_move`, `handle_motion`, `reset_delta`, `save_mouse_state`, `last_delta`
 
-## 6. Gamepad (`ctx.gamepad`) (P2)
+## 6. Gamepad (`ctx.gamepad`)
 
-Unblocked: PLAN Phase 1 step 5 is done (gamepad events still arrive through gilrs in `step_frame`,
-unchanged). What's left is the design for mapping gilrs gamepad IDs to Lua numbers.
+Done 2026-12-03 (`api/gamepad.rs`).
 
-- [ ] Gamepad ID <-> Lua integer mapping (gilrs `GamepadId` is opaque) we can do a Hashmap in LuaGame
-- [ ] `list()` -> array of IDs
-- [ ] `is_down(id, button)`, `axis(id, axis)`
-- [ ] Hooks in section 1
+- [*] Gamepads are numbers: ggez's new `GamepadId::index()` (gilrs's id), looked up again by
+  searching the connected gamepads (a handful at most, so no map to keep in sync)
+- [*] `list()`, `name(id)`, `is_down(id, button)`, `axis(id, axis)`; a disconnected id reads
+  as nothing pressed
+- [*] Hooks in section 1
+- [ ] P2 connect/disconnect hooks. Deferred: ggez's event loop doesn't forward gilrs's
+  `Connected` / `Disconnected` events yet; `list()` changes instead.
+- [ ] P2 rumble (force feedback), power info. Deferred: niche.
 
 ## 7. Window (`ctx.window`)
 

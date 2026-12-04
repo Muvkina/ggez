@@ -1,6 +1,6 @@
 -- input_shapes: exercises the keyboard, mouse, mesh and text bindings.
 --
---   Arrow keys    move the circle
+--   Arrow keys    move the circle (or any gamepad's left stick)
 --   Left mouse    hold to turn the rectangle red
 --   Space         print a message once per press (is_just_pressed)
 --   Escape        quit
@@ -28,6 +28,12 @@ function update(ctx: Context)
     if ctx.keyboard:is_down("ArrowRight") then circle_position.x += distance end
     if ctx.keyboard:is_down("ArrowUp") then circle_position.y -= distance end
     if ctx.keyboard:is_down("ArrowDown") then circle_position.y += distance end
+    -- Every connected gamepad's left stick moves the circle too (stick up is positive, screen
+    -- y grows downwards).
+    for _, gamepad in ctx.gamepad:list() do
+        circle_position.x += ctx.gamepad:axis(gamepad, "LeftStickX") * distance
+        circle_position.y -= ctx.gamepad:axis(gamepad, "LeftStickY") * distance
+    end
 
     if ctx.keyboard:is_just_pressed("Space") then
         print("Space pressed")

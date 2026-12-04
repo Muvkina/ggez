@@ -42,6 +42,10 @@
 --   function mouse_motion_event(ctx: Context, x: number, y: number, delta_x: number, delta_y: number) end
 --   -- Raw device movement, e.g. for mouse-look with a grabbed cursor.
 --   function raw_mouse_motion_event(ctx: Context, delta_x: number, delta_y: number) end
+--   -- Gamepads (see ctx.gamepad): gamepad is the gamepad's number.
+--   function gamepad_button_down_event(ctx: Context, button: GamepadButtonName, gamepad: number) end
+--   function gamepad_button_up_event(ctx: Context, button: GamepadButtonName, gamepad: number) end
+--   function gamepad_axis_event(ctx: Context, axis: GamepadAxisName, value: number, gamepad: number) end
 --   function mouse_wheel_event(ctx: Context, x: number, y: number) end
 --   function mouse_enter_or_leave(ctx: Context, entered: boolean) end
 --
@@ -893,6 +897,29 @@ declare extern type Keyboard with
     function is_modifier_down(self, modifier: ModifierName): boolean
 end
 
+-- gilrs's names; "Unknown" only comes from events, for buttons and axes gilrs can't map.
+-- South/East/North/West are the face buttons by position (A/B/Y/X on an Xbox pad).
+export type GamepadButtonName =
+    "South" | "East" | "North" | "West" | "C" | "Z"
+    | "LeftTrigger" | "LeftTrigger2" | "RightTrigger" | "RightTrigger2"
+    | "Select" | "Start" | "Mode" | "LeftThumb" | "RightThumb"
+    | "DPadUp" | "DPadDown" | "DPadLeft" | "DPadRight" | "Unknown"
+export type GamepadAxisName =
+    "LeftStickX" | "LeftStickY" | "LeftZ" | "RightStickX" | "RightStickY" | "RightZ"
+    | "DPadX" | "DPadY" | "Unknown"
+
+-- ctx.gamepad. Gamepads are numbers, stable while connected. A number that isn't connected
+-- reads as nothing pressed and axes at 0 (gamepads come and go while a game runs).
+declare extern type GamepadApi with
+    -- The numbers of the connected gamepads.
+    function list(self): { number }
+    -- nil if the gamepad isn't connected.
+    function name(self, gamepad: number): string?
+    function is_down(self, gamepad: number, button: GamepadButtonName): boolean
+    -- -1 to 1 for sticks (right and up are positive), 0 to 1 for triggers.
+    function axis(self, gamepad: number, axis: GamepadAxisName): number
+end
+
 -- ctx.mouse
 declare extern type Mouse with
     -- Returns x, y.
@@ -1120,6 +1147,7 @@ declare extern type Context with
     graphics: Graphics
     audio: Audio
     fs: Fs
+    gamepad: GamepadApi
 
     -- Ends the game at the start of the next frame.
     function request_quit(self): ()

@@ -6,6 +6,7 @@
 //! CamelCase style.
 
 use ggez::graphics::{BlendMode, Sampler, TextAlign, UniformType};
+use ggez::input::gamepad::gilrs::{Axis as GamepadAxis, Button as GamepadButton};
 use ggez::input::mouse::MouseButton;
 use ggez::winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey};
 use mlua::{Error as LuaError, Lua, LuaSerdeExt, Result as LuaResult, Value};
@@ -27,6 +28,67 @@ pub(crate) fn key_code(lua: &Lua, key_name: String) -> LuaResult<KeyCode> {
 /// The logical key name of the space bar. winit reports it as the character `" "`, which is easy
 /// to miss in a script, so lez names it `"Space"` (and accepts `" "` too).
 const SPACE_KEY_NAME: &str = "Space";
+
+/// Gamepad buttons by name: gilrs's `Button` variant names.
+const GAMEPAD_BUTTONS: [(&str, GamepadButton); 19] = [
+    ("South", GamepadButton::South),
+    ("East", GamepadButton::East),
+    ("North", GamepadButton::North),
+    ("West", GamepadButton::West),
+    ("C", GamepadButton::C),
+    ("Z", GamepadButton::Z),
+    ("LeftTrigger", GamepadButton::LeftTrigger),
+    ("LeftTrigger2", GamepadButton::LeftTrigger2),
+    ("RightTrigger", GamepadButton::RightTrigger),
+    ("RightTrigger2", GamepadButton::RightTrigger2),
+    ("Select", GamepadButton::Select),
+    ("Start", GamepadButton::Start),
+    ("Mode", GamepadButton::Mode),
+    ("LeftThumb", GamepadButton::LeftThumb),
+    ("RightThumb", GamepadButton::RightThumb),
+    ("DPadUp", GamepadButton::DPadUp),
+    ("DPadDown", GamepadButton::DPadDown),
+    ("DPadLeft", GamepadButton::DPadLeft),
+    ("DPadRight", GamepadButton::DPadRight),
+];
+
+/// Gamepad axes by name: gilrs's `Axis` variant names.
+const GAMEPAD_AXES: [(&str, GamepadAxis); 8] = [
+    ("LeftStickX", GamepadAxis::LeftStickX),
+    ("LeftStickY", GamepadAxis::LeftStickY),
+    ("LeftZ", GamepadAxis::LeftZ),
+    ("RightStickX", GamepadAxis::RightStickX),
+    ("RightStickY", GamepadAxis::RightStickY),
+    ("RightZ", GamepadAxis::RightZ),
+    ("DPadX", GamepadAxis::DPadX),
+    ("DPadY", GamepadAxis::DPadY),
+];
+
+/// A gamepad button from its name (`"South"`, `"Start"`, `"DPadUp"`, ...).
+pub(crate) fn gamepad_button(button_name: &str) -> LuaResult<GamepadButton> {
+    lookup_name(&GAMEPAD_BUTTONS, button_name, "gamepad button")
+}
+
+/// A gamepad button's name, or `"Unknown"` for buttons gilrs can't map.
+pub(crate) fn gamepad_button_name(button: GamepadButton) -> &'static str {
+    GAMEPAD_BUTTONS
+        .iter()
+        .find(|(_, named_button)| *named_button == button)
+        .map_or("Unknown", |(name, _)| name)
+}
+
+/// A gamepad axis from its name (`"LeftStickX"`, `"RightZ"`, ...).
+pub(crate) fn gamepad_axis(axis_name: &str) -> LuaResult<GamepadAxis> {
+    lookup_name(&GAMEPAD_AXES, axis_name, "gamepad axis")
+}
+
+/// A gamepad axis's name, or `"Unknown"` for axes gilrs can't map.
+pub(crate) fn gamepad_axis_name(axis: GamepadAxis) -> &'static str {
+    GAMEPAD_AXES
+        .iter()
+        .find(|(_, named_axis)| *named_axis == axis)
+        .map_or("Unknown", |(name, _)| name)
+}
 
 /// Converts a logical key name: a single character is that character as typed (`"a"`, `"A"`
 /// with Shift, `"!"`), `"Space"` the space bar, anything longer a winit `NamedKey` variant name
@@ -290,6 +352,24 @@ mod tests {
         assert_eq!(
             key_code(&lua, "ArrowLeft".into()).unwrap(),
             KeyCode::ArrowLeft
+        );
+    }
+
+    #[test]
+    fn gamepad_names_round_trip() {
+        for (name, button) in GAMEPAD_BUTTONS {
+            assert_eq!(gamepad_button(name).unwrap(), button);
+            assert_eq!(gamepad_button_name(button), name);
+        }
+        for (name, axis) in GAMEPAD_AXES {
+            assert_eq!(gamepad_axis(name).unwrap(), axis);
+            assert_eq!(gamepad_axis_name(axis), name);
+        }
+        assert_eq!(gamepad_button_name(GamepadButton::Unknown), "Unknown");
+        let error = gamepad_button("A").unwrap_err();
+        assert!(
+            error.to_string().contains("unknown gamepad button 'A'"),
+            "{error}"
         );
     }
 

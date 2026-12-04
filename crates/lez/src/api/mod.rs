@@ -7,6 +7,7 @@
 pub mod audio;
 mod context;
 mod fs;
+mod gamepad;
 mod globals;
 pub mod graphics;
 mod input;
