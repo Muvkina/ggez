@@ -31,8 +31,13 @@ function setup(ctx: Context)
     log("setup")
 end
 
-function key_down_event(ctx: Context, key_name: KeyName?, repeated: boolean)
-    log(string.format("key_down_event %s%s", tostring(key_name), if repeated then " (repeat)" else ""))
+function key_down_event(ctx: Context, key_name: KeyName?, repeated: boolean, logical_key: LogicalKeyName?)
+    log(string.format(
+        "key_down_event %s (types %s)%s",
+        tostring(key_name),
+        tostring(logical_key),
+        if repeated then " (repeat)" else ""
+    ))
     if key_name == "Backspace" then
         typed_text = string.sub(typed_text, 1, -2)
     elseif key_name == "Escape" then
@@ -40,8 +45,8 @@ function key_down_event(ctx: Context, key_name: KeyName?, repeated: boolean)
     end
 end
 
-function key_up_event(ctx: Context, key_name: KeyName?)
-    log("key_up_event " .. tostring(key_name))
+function key_up_event(ctx: Context, key_name: KeyName?, logical_key: LogicalKeyName?)
+    log(string.format("key_up_event %s (types %s)", tostring(key_name), tostring(logical_key)))
 end
 
 function text_input_event(ctx: Context, text: string)

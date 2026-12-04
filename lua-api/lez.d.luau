@@ -26,10 +26,12 @@
 --   function update(ctx: Context) end
 --   function draw(ctx: Context) end
 --
---   -- key_name is nil for keys winit can't identify. Escape does NOT quit automatically;
---   -- call ctx:request_quit() yourself if you want that.
---   function key_down_event(ctx: Context, key_name: KeyName?, repeated: boolean) end
---   function key_up_event(ctx: Context, key_name: KeyName?) end
+--   -- key_name is the physical key (layout-independent, nil for keys winit can't identify);
+--   -- logical_key what it types with the current layout (see LogicalKeyName; nil for dead
+--   -- keys). Escape does NOT quit automatically; call ctx:request_quit() yourself if you
+--   -- want that.
+--   function key_down_event(ctx: Context, key_name: KeyName?, repeated: boolean, logical_key: LogicalKeyName?) end
+--   function key_up_event(ctx: Context, key_name: KeyName?, logical_key: LogicalKeyName?) end
 --   -- Printable text typed by a key press (layout- and shift-aware); for text fields.
 --   -- Control keys (Enter, Backspace, Tab, ...) come only through key events.
 --   function text_input_event(ctx: Context, text: string) end
@@ -423,6 +425,10 @@ export type Conf = {
 }
 
 -- Physical key names: winit 0.31 KeyCode (keyboard-types 0.8 `Code`) variant names.
+-- A logical key: one character as typed ("a", "A" with Shift, "!"), "Space", or a winit
+-- NamedKey name ("Enter", "Escape", "Backspace", "Tab", "ArrowLeft", "F1", ...).
+export type LogicalKeyName = string
+
 export type KeyName =
       "Backquote"
     | "Backslash"
@@ -873,9 +879,16 @@ end
 
 -- ctx.keyboard: physical keys, named by winit KeyCode (layout-independent).
 declare extern type Keyboard with
+    -- Physical keys: the same position on every keyboard layout (WASD stays WASD).
     function is_down(self, key_name: KeyName): boolean
     function is_just_pressed(self, key_name: KeyName): boolean
     function is_just_released(self, key_name: KeyName): boolean
+    -- Logical keys: what the key types with the current layout, e.g. for "press Z to undo".
+    function is_logical_down(self, key: LogicalKeyName): boolean
+    function is_logical_just_pressed(self, key: LogicalKeyName): boolean
+    function is_logical_just_released(self, key: LogicalKeyName): boolean
+    -- Whether the last key press was the OS repeating a held key.
+    function is_repeated(self): boolean
     -- "Meta" is Command on macOS and the Windows key elsewhere.
     function is_modifier_down(self, modifier: ModifierName): boolean
 end

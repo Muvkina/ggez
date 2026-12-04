@@ -10,10 +10,12 @@ use mlua::{LuaSerdeExt, UserData, UserDataFields, UserDataMethods};
 
 use super::context::{ContextHandle, add_namespace};
 use crate::error::GameResultExt;
-use crate::values::{LCursorIcon, key_code, modifier, mouse_button};
+use crate::values::{LCursorIcon, key_code, logical_key, modifier, mouse_button};
 
 /// The `ctx.keyboard` namespace. Keys are physical keys named by winit `KeyCode` variant
-/// (`"KeyA"`, `"Space"`, `"ArrowLeft"`, ...), so they don't depend on the keyboard layout.
+/// (`"KeyA"`, `"Space"`, `"ArrowLeft"`, ...), so they don't depend on the keyboard layout. The
+/// `is_logical_*` methods take logical keys instead (see `values::logical_key`): what the key
+/// types with the current layout, for shortcuts like "the key labeled Z".
 pub(crate) struct KeyboardApi(ContextHandle);
 
 impl UserData for KeyboardApi {
@@ -32,6 +34,24 @@ impl UserData for KeyboardApi {
             let physical_key = PhysicalKey::Code(key_code(lua, key_name)?);
             this.0
                 .with(|ctx| ctx.keyboard.is_physical_key_just_released(&physical_key))
+        });
+        methods.add_method("is_logical_down", |lua, this, key_name: String| {
+            let key = logical_key(lua, &key_name)?;
+            this.0.with(|ctx| ctx.keyboard.is_logical_key_pressed(&key))
+        });
+        methods.add_method("is_logical_just_pressed", |lua, this, key_name: String| {
+            let key = logical_key(lua, &key_name)?;
+            this.0
+                .with(|ctx| ctx.keyboard.is_logical_key_just_pressed(&key))
+        });
+        methods.add_method("is_logical_just_released", |lua, this, key_name: String| {
+            let key = logical_key(lua, &key_name)?;
+            this.0
+                .with(|ctx| ctx.keyboard.is_logical_key_just_released(&key))
+        });
+        // Whether the last key press was the OS repeating a held key.
+        methods.add_method("is_repeated", |_lua, this, ()| {
+            this.0.with(|ctx| ctx.keyboard.is_key_repeated())
         });
         // "Shift", "Control", "Alt" or "Meta" (Command on macOS, the Windows key elsewhere).
         methods.add_method("is_modifier_down", |_lua, this, modifier_name: String| {

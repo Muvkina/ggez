@@ -7,7 +7,7 @@
 
 use ggez::graphics::{BlendMode, Sampler, TextAlign, UniformType};
 use ggez::input::mouse::MouseButton;
-use ggez::winit::keyboard::{KeyCode, ModifiersState};
+use ggez::winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey};
 use mlua::{Error as LuaError, Lua, LuaSerdeExt, Result as LuaResult, Value};
 
 /// Converts a winit `KeyCode` variant name such as `"KeyA"`, `"Space"` or `"ArrowLeft"`.
@@ -22,6 +22,48 @@ pub(crate) fn key_code(lua: &Lua, key_name: String) -> LuaResult<KeyCode> {
                 "unknown key '{key_name}' (use winit KeyCode names, e.g. \"KeyA\", \"Space\", \"ArrowLeft\")"
             ))
         })
+}
+
+/// The logical key name of the space bar. winit reports it as the character `" "`, which is easy
+/// to miss in a script, so lez names it `"Space"` (and accepts `" "` too).
+const SPACE_KEY_NAME: &str = "Space";
+
+/// Converts a logical key name: a single character is that character as typed (`"a"`, `"A"`
+/// with Shift, `"!"`), `"Space"` the space bar, anything longer a winit `NamedKey` variant name
+/// (`"Enter"`, `"ArrowLeft"`, `"Backspace"`).
+///
+/// # Errors
+///
+/// Returns a Lua runtime error naming an unknown key name.
+pub(crate) fn logical_key(lua: &Lua, key_name: &str) -> LuaResult<Key> {
+    if key_name == SPACE_KEY_NAME {
+        return Ok(Key::Character(" ".into()));
+    }
+    let mut characters = key_name.chars();
+    if characters.next().is_some() && characters.next().is_none() {
+        return Ok(Key::Character(key_name.into()));
+    }
+    lua.from_value::<NamedKey>(Value::String(lua.create_string(key_name)?))
+        .map(Key::Named)
+        .map_err(|_| {
+            LuaError::runtime(format!(
+                "unknown logical key '{key_name}' (use one character like \"a\", or a winit NamedKey name like \"Enter\" or \"ArrowLeft\")"
+            ))
+        })
+}
+
+/// A logical key's name for scripts (see `logical_key`), or nil for keys without one (dead
+/// keys and unidentified keys).
+pub(crate) fn logical_key_name(lua: &Lua, key: &Key) -> LuaResult<Value> {
+    match key {
+        Key::Character(text) if text.as_str() == " " => {
+            lua.create_string(SPACE_KEY_NAME).map(Value::String)
+        }
+        Key::Character(text) => lua.create_string(text.as_str()).map(Value::String),
+        Key::Named(named_key) => lua.to_value(named_key),
+        // `Key` is `#[non_exhaustive]`; `Unidentified` and `Dead` have no portable name.
+        _ => Ok(Value::Nil),
+    }
 }
 
 /// Converts a mouse button name: `"Left"`, `"Right"`, `"Middle"`, `"Back"`, `"Forward"`, or
@@ -249,6 +291,33 @@ mod tests {
             key_code(&lua, "ArrowLeft".into()).unwrap(),
             KeyCode::ArrowLeft
         );
+    }
+
+    #[test]
+    fn logical_key_names() {
+        let lua = Lua::new();
+        assert_eq!(logical_key(&lua, "a").unwrap(), Key::Character("a".into()));
+        assert_eq!(logical_key(&lua, "é").unwrap(), Key::Character("é".into()));
+        assert_eq!(
+            logical_key(&lua, "Enter").unwrap(),
+            Key::Named(NamedKey::Enter)
+        );
+        assert_eq!(
+            logical_key(&lua, "Space").unwrap(),
+            Key::Character(" ".into())
+        );
+        assert_eq!(logical_key(&lua, " ").unwrap(), Key::Character(" ".into()));
+        let error = logical_key(&lua, "Entr").unwrap_err();
+        assert!(error.to_string().contains("'Entr'"), "{error}");
+        assert!(logical_key(&lua, "").is_err());
+        for key in [
+            Key::Character("A".into()),
+            Key::Character(" ".into()),
+            Key::Named(NamedKey::ArrowLeft),
+        ] {
+            let name: String = lua.unpack(logical_key_name(&lua, &key).unwrap()).unwrap();
+            assert_eq!(logical_key(&lua, &name).unwrap(), key, "{name} round-trips");
+        }
     }
 
     #[test]

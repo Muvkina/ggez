@@ -12,6 +12,7 @@ use ggez::{Context, GameError, GameResult};
 use mlua::{FromLuaMulti, Function, IntoLuaMulti, Lua, LuaSerdeExt, MultiValue, Value};
 
 use crate::error::{describe_error, game_err};
+use crate::values::logical_key_name;
 
 /// Runs a loaded script: each ggez event calls the global Lua function of the same name.
 pub struct LuaGame {
@@ -128,7 +129,9 @@ impl EventHandler for LuaGame {
     // script decides, e.g. with `ctx:request_quit()` (games often use Escape for menus).
     fn key_down_event(&mut self, ctx: &mut Context, input: KeyInput, repeated: bool) -> GameResult {
         let key_name = self.key_name(input.event.physical_key)?;
-        self.call_hook(ctx, "key_down_event", (key_name, repeated))?;
+        let logical_name =
+            logical_key_name(&self.lua, &input.event.logical_key).map_err(game_err)?;
+        self.call_hook(ctx, "key_down_event", (key_name, repeated, logical_name))?;
         // Not a ggez hook: typed text for text fields, derived from the same key press.
         if let Some(text) = printable_text(&input) {
             self.call_hook(ctx, "text_input_event", text)?;
@@ -138,7 +141,9 @@ impl EventHandler for LuaGame {
 
     fn key_up_event(&mut self, ctx: &mut Context, input: KeyInput) -> GameResult {
         let key_name = self.key_name(input.event.physical_key)?;
-        self.call_hook(ctx, "key_up_event", key_name)
+        let logical_name =
+            logical_key_name(&self.lua, &input.event.logical_key).map_err(game_err)?;
+        self.call_hook(ctx, "key_up_event", (key_name, logical_name))
     }
 
     fn mouse_button_down_event(

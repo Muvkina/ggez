@@ -21,7 +21,6 @@ Last status update: 2026-12-02, checked against `crates/lez/src`.
 ## Open issues
 
 - [ ] **Gamepad events and state** need a Lua mapping for gilrs gamepad IDs (section 6).
-- [ ] **Logical keys** aren't bound yet (section 4).
 - [ ] **Hot reload must clear the `require` cache** (PLAN Phase 5, `lez_reload_script`).
 - [ ] **No drift test yet** between the bindings and `lez.d.luau` (PLAN "Verification").
 - [ ] **Bool options accept any value**: mlua converts every non-nil, non-false value to `true`,
@@ -82,10 +81,10 @@ Last status update: 2026-12-02, checked against `crates/lez/src`.
 - [*] P0 `is_down(key)`, `is_just_pressed(key)`, `is_just_released(key)`: physical keys by winit
   `KeyCode` name
 - [*] P1 `is_modifier_down("Shift" | "Control" | "Alt" | "Meta")` (winit 0.31 renamed Super to Meta)
-- [ ] P1 logical keys (`winit::keyboard::Key`): `is_logical_down(...)` and friends. Deferred:
-      a fiddly mapping. (PLAN Phase 1 step 5 is done and kept winit's key types, so it's unblocked.)
-- [ ] P1 `is_key_repeated()`. Deferred with logical keys; `key_down_event` already gets
-      `repeated`.
+- [*] P1 logical keys: `is_logical_down` / `is_logical_just_pressed` / `is_logical_just_released`
+  (one character as typed, `"Space"`, or a winit `NamedKey` name), and the logical key as the
+  last argument of `key_down_event` / `key_up_event`
+- [*] P1 `is_repeated()`
 - [ ] Skip: `save_keyboard_state`, `new`
 
 ## 5. Mouse (`ctx.mouse`)
