@@ -7,9 +7,10 @@
   platform backends for iOS and Android are planned. Unavailable on desktop.
 - Multi-touch and stylus input: `ctx.touch` (`TouchContext`) holds every finger and stylus on
   the screen as a `Touch` (id, phase, `TouchTool`, position and previous position, force,
-  stylus altitude and azimuth, timestamp), plus the touches that started or ended this frame.
+  stylus altitude, azimuth and barrel roll, timestamp), plus the touches that started or ended this frame.
   Pens and Apple Pencil touching the screen are touches with `TouchTool::Stylus` or `Eraser`.
-- `EventHandler::hover_event`: a stylus above the screen (web, Windows, Wayland).
+- `EventHandler::hover_event(ctx, &Hover)`: a stylus above the screen (web, Windows,
+  Wayland), with its tool, position and angles.
 - `TouchContext::set_emulates_mouse`: whether the first touch also acts as the left mouse
   button (on by default; applies from the next touch). Losing focus or being suspended cancels
   every touch.

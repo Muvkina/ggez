@@ -67,8 +67,50 @@ pub struct Touch {
     /// The direction a stylus points, in radians clockwise from the screen's x axis. `None`
     /// for fingers and when the device doesn't report it.
     pub azimuth: Option<f32>,
+    /// How far a stylus is turned around its own length (barrel roll), in radians clockwise.
+    /// Reported for pens on Windows and Wayland, and Apple Pencil Pro through a host app.
+    /// Browsers can't tell whether a pen reports it, so on the web it's 0 for pens without it.
+    pub roll: Option<f32>,
     /// Seconds since the game started, when this event arrived.
     pub timestamp: f64,
+}
+
+/// A stylus above the screen, not touching it (see `EventHandler::hover_event`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hover {
+    /// What is hovering (a stylus or its eraser end).
+    pub tool: TouchTool,
+    /// Position in physical pixels, like the mouse position.
+    pub position: mint::Point2<f32>,
+    /// Angles in radians, as in [`Touch`], when the device reports them.
+    pub altitude: Option<f32>,
+    /// See [`Touch::azimuth`].
+    pub azimuth: Option<f32>,
+    /// See [`Touch::roll`].
+    pub roll: Option<f32>,
+}
+
+impl Hover {
+    /// A hover from winit's tablet tool data.
+    pub(crate) fn from_tablet_tool(
+        kind: TabletToolKind,
+        position: mint::Point2<f32>,
+        data: &TabletToolData,
+    ) -> Self {
+        let angle = data.clone().angle();
+        Hover {
+            tool: TouchTool::from_tablet_tool(kind),
+            position,
+            altitude: angle.map(|angle| angle.altitude as f32),
+            azimuth: angle.map(|angle| angle.azimuth as f32),
+            roll: roll_from_twist(data.twist),
+        }
+    }
+}
+
+/// winit's pen twist (whole degrees clockwise, 0 to 359) in radians.
+fn roll_from_twist(twist: Option<u16>) -> Option<f32> {
+    twist.map(|degrees| f32::from(degrees).to_radians())
 }
 
 /// A touch event as read from a window event, before the touch's history is known.
@@ -81,6 +123,7 @@ pub(crate) struct TouchUpdate {
     pub force: Option<f32>,
     pub altitude: Option<f32>,
     pub azimuth: Option<f32>,
+    pub roll: Option<f32>,
 }
 
 impl TouchUpdate {
@@ -99,6 +142,7 @@ impl TouchUpdate {
             force: force.map(|force| force.normalized(None) as f32),
             altitude: None,
             azimuth: None,
+            roll: None,
         }
     }
 
@@ -119,6 +163,7 @@ impl TouchUpdate {
             force: data.force.map(|force| force.normalized(None) as f32),
             altitude: angle.map(|angle| angle.altitude as f32),
             azimuth: angle.map(|angle| angle.azimuth as f32),
+            roll: roll_from_twist(data.twist),
         }
     }
 }
@@ -243,6 +288,7 @@ impl TouchContext {
             force: update.force,
             altitude: update.altitude,
             azimuth: update.azimuth,
+            roll: update.roll,
             timestamp,
         };
         let drives_mouse = match update.phase {
@@ -346,7 +392,14 @@ mod tests {
             force: None,
             altitude: None,
             azimuth: None,
+            roll: None,
         }
+    }
+
+    #[test]
+    fn twist_becomes_roll_in_radians() {
+        assert_eq!(roll_from_twist(None), None);
+        assert_eq!(roll_from_twist(Some(180)), Some(std::f32::consts::PI));
     }
 
     #[test]

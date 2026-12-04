@@ -9,13 +9,15 @@ use ggez::input::gamepad::GamepadId;
 use ggez::input::gamepad::gilrs::{Axis as GamepadAxis, Button as GamepadButton};
 use ggez::input::keyboard::KeyInput;
 use ggez::input::mouse::MouseButton;
-use ggez::input::touch::Touch;
+use ggez::input::touch::{Hover, Touch};
 use ggez::winit::keyboard::PhysicalKey;
 use ggez::{Context, GameError, GameResult};
 use mlua::{FromLuaMulti, Function, IntoLuaMulti, Lua, LuaSerdeExt, MultiValue, Value};
 
 use crate::error::{describe_error, game_err};
-use crate::values::{gamepad_axis_name, gamepad_button_name, logical_key_name, touch_table};
+use crate::values::{
+    gamepad_axis_name, gamepad_button_name, hover_table, logical_key_name, touch_table,
+};
 
 /// Runs a loaded script: each ggez event calls the global Lua function of the same name.
 pub struct LuaGame {
@@ -194,15 +196,9 @@ impl EventHandler for LuaGame {
         self.call_hook(ctx, "touch_event", touch)
     }
 
-    fn hover_event(
-        &mut self,
-        ctx: &mut Context,
-        x: f32,
-        y: f32,
-        altitude: Option<f32>,
-        azimuth: Option<f32>,
-    ) -> GameResult {
-        self.call_hook(ctx, "hover_event", (x, y, altitude, azimuth))
+    fn hover_event(&mut self, ctx: &mut Context, hover: &Hover) -> GameResult {
+        let hover = hover_table(&self.lua, hover).map_err(game_err)?;
+        self.call_hook(ctx, "hover_event", hover)
     }
 
     fn mouse_button_down_event(

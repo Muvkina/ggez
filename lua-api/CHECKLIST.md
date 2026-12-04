@@ -61,9 +61,10 @@ Last status update: 2026-12-02, checked against `crates/lez/src`.
 - [*] P1 `mouse_enter_or_leave(ctx, entered)`
 - [*] P2 `raw_mouse_motion_event(ctx, dx, dy)`
 - [*] Errors: printed with hook name and traceback (`on_error`), then ggez's default (close)
-- [*] P2 `touch_event(ctx, touch)`: fingers and styluses (id, phase, tool, position, force, angles);
+- [*] P2 `touch_event(ctx, touch)`: fingers and styluses (id, phase, tool, position, force, angles,
+  barrel roll);
   the first touch also drives the mouse hooks unless `ctx.touch:set_emulates_mouse(false)`
-- [*] P2 `hover_event(ctx, x, y, altitude?, azimuth?)`: stylus above the screen
+- [*] P2 `hover_event(ctx, hover)`: stylus above the screen (`{ tool, x, y, altitude, azimuth, roll }`)
 - [*] P2 `gamepad_button_down_event(ctx, button, id)` / `gamepad_button_up_event` /
   `gamepad_axis_event(ctx, axis, value, id)`
 

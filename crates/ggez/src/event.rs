@@ -19,7 +19,7 @@ use winit::{
     dpi,
     event::{
         ButtonSource, ElementState, MouseButton, MouseScrollDelta, PointerKind, PointerSource,
-        TabletToolButton, TabletToolData, TouchPhase, WindowEvent,
+        TabletToolButton, TabletToolData, TabletToolKind, TouchPhase, WindowEvent,
     },
     event_loop::{ControlFlow, EventLoop},
     keyboard::{Key, NamedKey},
@@ -27,7 +27,7 @@ use winit::{
 
 use crate::graphics::GraphicsContext;
 use crate::input::touch::{
-    touch_id_for_pointer, AppliedTouch, TouchContext, TouchUpdate, STYLUS_TOUCH_ID,
+    touch_id_for_pointer, AppliedTouch, Hover, TouchContext, TouchUpdate, STYLUS_TOUCH_ID,
 };
 use crate::input::{self, keyboard::KeyInput};
 use crate::{
@@ -199,18 +199,9 @@ where
         Ok(())
     }
 
-    /// A stylus moved above the screen without touching it, at `x`, `y` in physical pixels.
-    /// `altitude` and `azimuth` are its angles in radians, as in
-    /// [`Touch`](input::touch::Touch), when the device reports them. Only some platforms
-    /// report hovering (web, Windows, Wayland).
-    fn hover_event(
-        &mut self,
-        _ctx: &mut C,
-        _x: f32,
-        _y: f32,
-        _altitude: Option<f32>,
-        _azimuth: Option<f32>,
-    ) -> Result<(), E> {
+    /// A stylus moved above the screen without touching it. Only some platforms report
+    /// hovering (web, Windows, Wayland, and iPad through a host app).
+    fn hover_event(&mut self, _ctx: &mut C, _hover: &input::touch::Hover) -> Result<(), E> {
         Ok(())
     }
 
@@ -934,9 +925,9 @@ where
         // A pen that isn't touching the screen (one that is was delivered above).
         WindowEvent::PointerMoved {
             position,
-            source: PointerSource::TabletTool { data, .. },
+            source: PointerSource::TabletTool { kind, data },
             ..
-        } => return deliver_hover(ctx, state, position, data),
+        } => return deliver_hover(ctx, state, kind, position, data),
         WindowEvent::PointerMoved { .. } => {
             let mouse = HasMut::<input::mouse::MouseContext>::retrieve_mut(ctx);
             let (position, delta) = (mouse.position(), mouse.last_delta());
@@ -1065,6 +1056,7 @@ where
 fn deliver_hover<S, C, E>(
     ctx: &mut C,
     state: &mut S,
+    kind: TabletToolKind,
     position: dpi::PhysicalPosition<f64>,
     data: TabletToolData,
 ) -> FrameOutcome
@@ -1074,14 +1066,8 @@ where
     C: HasMut<ContextFields> + HasMut<input::mouse::MouseContext> + HasMut<TouchContext>,
 {
     let (x, y) = (position.x as f32, position.y as f32);
-    let angle = data.angle();
-    let hover_result = state.hover_event(
-        ctx,
-        x,
-        y,
-        angle.map(|angle| angle.altitude as f32),
-        angle.map(|angle| angle.azimuth as f32),
-    );
+    let hover = Hover::from_tablet_tool(kind, mint::Point2 { x, y }, &data);
+    let hover_result = state.hover_event(ctx, &hover);
     if is_fatal_error(ctx, hover_result, state, ErrorOrigin::HoverEvent) {
         return stop_game(ctx);
     }
@@ -1306,6 +1292,7 @@ fn touch_update_for_event(touches: &TouchContext, event: &WindowEvent) -> Option
                 force: None,
                 altitude: touch.altitude,
                 azimuth: touch.azimuth,
+                roll: touch.roll,
             })
         }
         _ => None,

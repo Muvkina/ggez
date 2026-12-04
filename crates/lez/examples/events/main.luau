@@ -86,8 +86,8 @@ function touch_event(ctx: Context, touch: Touch)
     end
 end
 
-function hover_event(ctx: Context, x: number, y: number, altitude: number?, azimuth: number?)
-    last_mouse_motion = string.format("stylus hovering at %.0f, %.0f", x, y)
+function hover_event(ctx: Context, hover: Hover)
+    last_mouse_motion = string.format("%s hovering at %.0f, %.0f", hover.tool, hover.x, hover.y)
 end
 
 function mouse_wheel_event(ctx: Context, x: number, y: number)

@@ -40,8 +40,8 @@
 --   -- The first touch also arrives as left-button mouse events unless
 --   -- ctx.touch:set_emulates_mouse(false).
 --   function touch_event(ctx: Context, touch: Touch) end
---   -- A stylus above the screen without touching it (web, Windows, Wayland). Angles in radians.
---   function hover_event(ctx: Context, x: number, y: number, altitude: number?, azimuth: number?) end
+--   -- A stylus above the screen without touching it (web, Windows, Wayland).
+--   function hover_event(ctx: Context, hover: Hover) end
 --   function mouse_button_down_event(ctx: Context, button: MouseButtonName, x: number, y: number) end
 --   function mouse_button_up_event(ctx: Context, button: MouseButtonName, x: number, y: number) end
 --   function mouse_motion_event(ctx: Context, x: number, y: number, delta_x: number, delta_y: number) end
@@ -328,8 +328,21 @@ export type Touch = {
     altitude: number?,
     -- Stylus only, radians clockwise from the screen's x axis.
     azimuth: number?,
+    -- Stylus only, radians clockwise: how far the pen is turned around its length (barrel
+    -- roll). Windows and Wayland pens, Apple Pencil Pro; 0 on the web for pens without it.
+    roll: number?,
     -- Seconds since the game started.
     timestamp: number,
+}
+
+-- A stylus above the screen (hover_event). Angles as in Touch.
+export type Hover = {
+    tool: TouchToolName,
+    x: number,
+    y: number,
+    altitude: number?,
+    azimuth: number?,
+    roll: number?,
 }
 
 -- "Button6" to "Button32" are extra buttons on mice that have them.

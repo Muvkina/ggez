@@ -6,7 +6,7 @@ use ggez::event::{self, Axis, Button, GamepadId};
 use ggez::glam::*;
 use ggez::graphics::{self, Color, DrawMode};
 use ggez::input::keyboard::KeyInput;
-use ggez::input::touch::{Touch, TouchTool};
+use ggez::input::touch::{Hover, Touch, TouchTool};
 use ggez::{Context, GameResult};
 use winit::keyboard::Key;
 
@@ -147,8 +147,8 @@ impl event::EventHandler for MainState {
 
     fn touch_event(&mut self, ctx: &mut Context, touch: &Touch) -> GameResult {
         println!(
-            "Touch {:?}: id {}, tool {:?}, x: {}, y: {}, force {:?}, altitude {:?}, azimuth {:?} \
-             ({} down)",
+            "Touch {:?}: id {}, tool {:?}, x: {}, y: {}, force {:?}, altitude {:?}, azimuth {:?}, \
+             roll {:?} ({} down)",
             touch.phase,
             touch.id,
             touch.tool,
@@ -157,20 +157,22 @@ impl event::EventHandler for MainState {
             touch.force,
             touch.altitude,
             touch.azimuth,
+            touch.roll,
             ctx.touch.count()
         );
         Ok(())
     }
 
-    fn hover_event(
-        &mut self,
-        _ctx: &mut Context,
-        x: f32,
-        y: f32,
-        altitude: Option<f32>,
-        azimuth: Option<f32>,
-    ) -> GameResult {
-        println!("Stylus hovering, x: {x}, y: {y}, altitude {altitude:?}, azimuth {azimuth:?}");
+    fn hover_event(&mut self, _ctx: &mut Context, hover: &Hover) -> GameResult {
+        println!(
+            "{:?} hovering, x: {}, y: {}, altitude {:?}, azimuth {:?}, roll {:?}",
+            hover.tool,
+            hover.position.x,
+            hover.position.y,
+            hover.altitude,
+            hover.azimuth,
+            hover.roll
+        );
         Ok(())
     }
 
