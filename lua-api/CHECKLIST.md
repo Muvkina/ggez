@@ -151,6 +151,8 @@ param)` method
 
 ## 9. DrawParam (optional table, `values/draw_param.rs`)
 
+- [*] Read in one pass over the table's pairs; unknown keys are errors (like DrawParam3d)
+
 - [*] P0 `x`, `y` or `dest`, `rotation`, `scale` (number or Vec2), `offset`, `color`
 - [*] P1 `src` (Rect in UV space; see `image:uv_rect`), `z`
 - [*] P1 `dest_rect`: ggez's meaning (x/y position, w/h _scale_); errors if combined with

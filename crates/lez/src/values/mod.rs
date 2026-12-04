@@ -57,11 +57,6 @@ impl mlua::FromLua for LBool {
     }
 }
 
-/// Reads an optional number field from `table`, using `default` when the field is missing.
-pub(crate) fn read_number(table: &Table, key: &str, default: f32) -> LuaResult<f32> {
-    Ok(table.get::<Option<f32>>(key)?.unwrap_or(default))
-}
-
 /// The error mlua uses when a Lua value has the wrong type for a conversion.
 pub(crate) fn conversion_error(value: &Value, target_type: &str) -> LuaError {
     LuaError::FromLuaConversionError {

@@ -215,7 +215,7 @@ end
 -- "fill", "line" (1px stroke), or a number for a stroke of that width.
 export type DrawMode = "fill" | "line" | number
 
--- Every field is optional; `nil` / omitted means the ggez default.
+-- Every field is optional; `nil` / omitted means the ggez default. Unknown keys are errors.
 export type DrawParam = {
     -- Position. Either x/y directly, or dest.
     x: number?,

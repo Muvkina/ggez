@@ -4,15 +4,12 @@ use ggez::glam::Vec2;
 use ggez::graphics::{DrawMode, DrawParam};
 use mlua::{Error as LuaError, FromLua, Lua, Result as LuaResult, Value};
 
-use super::{LColor, LMat4, LRect, LVec2, conversion_error, read_number};
+use super::{LColor, LMat4, LRect, LVec2, conversion_error};
 #[cfg(feature = "3d")]
 use super::{LQuat, LVec3};
 
-/// The 2D draw param fields `transform` replaces.
-const DRAW_PARAM_TRANSFORM_FIELDS: [&str; 7] =
-    ["x", "y", "dest", "rotation", "scale", "offset", "dest_rect"];
-
-/// Errors if `table` has one of `fields` next to `transform`.
+/// Errors if `table` has one of `fields` next to `transform` (3D draw params).
+#[cfg(feature = "3d")]
 fn reject_with_transform(table: &mlua::Table, fields: &[&str]) -> LuaResult<()> {
     for field in fields {
         if table.contains_key(*field)? {
@@ -29,10 +26,94 @@ fn reject_with_transform(table: &mlua::Table, fields: &[&str]) -> LuaResult<()> 
 /// `offset`, `color`, `src`, `z`, `dest_rect`, and `transform` (a Mat4 replacing the
 /// positioning fields).
 ///
+/// Unknown keys are errors, so a typo isn't silently ignored.
+///
 /// `dest_rect = { x, y, w, h }` is ggez's shorthand for position *and scale*: `w`/`h` are scale
 /// factors, not pixels. It can't be combined with `x`/`y`, `dest` or `scale`, which would
 /// overwrite each other.
 pub struct LDrawParam(pub DrawParam);
+
+/// The keys a 2D draw param table may have.
+const DRAW_PARAM_KEYS: [&str; 11] = [
+    "x",
+    "y",
+    "dest",
+    "rotation",
+    "scale",
+    "offset",
+    "color",
+    "src",
+    "z",
+    "dest_rect",
+    "transform",
+];
+
+/// The fields of a draw param table, read in one pass over its pairs (a lookup per possible
+/// key, each creating a Lua string, made this a noticeable part of every Lua draw).
+#[derive(Default)]
+struct DrawParamFields {
+    x: Option<f32>,
+    y: Option<f32>,
+    dest: Option<LVec2>,
+    rotation: Option<f32>,
+    scale: Option<Vec2>,
+    offset: Option<LVec2>,
+    color: Option<LColor>,
+    src: Option<LRect>,
+    z: Option<i32>,
+    dest_rect: Option<LRect>,
+    transform: Option<LMat4>,
+}
+
+impl DrawParamFields {
+    fn read(table: mlua::Table, lua: &Lua) -> LuaResult<Self> {
+        let mut fields = DrawParamFields::default();
+        for pair in table.pairs::<Value, Value>() {
+            let (key, value) = pair?;
+            let key_name = match &key {
+                Value::String(key_string) => key_string.to_str()?.to_string(),
+                other_key => format!("{other_key:?}"),
+            };
+            match key_name.as_str() {
+                "x" => fields.x = Some(f32::from_lua(value, lua)?),
+                "y" => fields.y = Some(f32::from_lua(value, lua)?),
+                "dest" => fields.dest = Some(LVec2::from_lua(value, lua)?),
+                "rotation" => fields.rotation = Some(f32::from_lua(value, lua)?),
+                // A single number scales uniformly, a table is a Vec2.
+                "scale" => {
+                    fields.scale = Some(match value {
+                        Value::Number(uniform_scale) => Vec2::splat(uniform_scale as f32),
+                        Value::Integer(uniform_scale) => Vec2::splat(uniform_scale as f32),
+                        scale_table => LVec2::from_lua(scale_table, lua)?.0,
+                    });
+                }
+                "offset" => fields.offset = Some(LVec2::from_lua(value, lua)?),
+                "color" => fields.color = Some(LColor::from_lua(value, lua)?),
+                "src" => fields.src = Some(LRect::from_lua(value, lua)?),
+                "z" => fields.z = Some(i32::from_lua(value, lua)?),
+                "dest_rect" => fields.dest_rect = Some(LRect::from_lua(value, lua)?),
+                "transform" => fields.transform = Some(LMat4::from_lua(value, lua)?),
+                unknown_key => {
+                    return Err(LuaError::runtime(format!(
+                        "unknown key '{unknown_key}' in draw param (expected {})",
+                        DRAW_PARAM_KEYS.join(", ")
+                    )));
+                }
+            }
+        }
+        Ok(fields)
+    }
+
+    /// Errors if `field_name` is set: it can't be combined with `with_field`.
+    fn reject(is_set: bool, field_name: &str, with_field: &str, reason: &str) -> LuaResult<()> {
+        if is_set {
+            return Err(LuaError::runtime(format!(
+                "draw param '{with_field}' {reason}, so it can't be combined with '{field_name}'"
+            )));
+        }
+        Ok(())
+    }
+}
 
 impl FromLua for LDrawParam {
     fn from_lua(value: Value, lua: &Lua) -> LuaResult<Self> {
@@ -41,54 +122,61 @@ impl FromLua for LDrawParam {
             Value::Table(table) => table,
             other => return Err(conversion_error(&other, "DrawParam")),
         };
+        let fields = DrawParamFields::read(table, lua)?;
         let mut param = DrawParam::new();
 
         // A matrix replaces every positioning field; ggez panics if they're set on top of it.
-        if let Some(transform) = table.get::<Option<LMat4>>("transform")? {
-            reject_with_transform(&table, &DRAW_PARAM_TRANSFORM_FIELDS)?;
+        if let Some(transform) = fields.transform {
+            let reason = "is a whole matrix";
+            for (field_name, is_set) in [
+                ("x", fields.x.is_some()),
+                ("y", fields.y.is_some()),
+                ("dest", fields.dest.is_some()),
+                ("rotation", fields.rotation.is_some()),
+                ("scale", fields.scale.is_some()),
+                ("offset", fields.offset.is_some()),
+                ("dest_rect", fields.dest_rect.is_some()),
+            ] {
+                DrawParamFields::reject(is_set, field_name, "transform", reason)?;
+            }
             param = param.transform(transform.0);
         }
 
-        if let Some(dest_rect) = table.get::<Option<LRect>>("dest_rect")? {
-            for conflicting_key in ["x", "y", "dest", "scale"] {
-                if table.contains_key(conflicting_key)? {
-                    return Err(LuaError::runtime(format!(
-                        "draw param 'dest_rect' sets position and scale, so it can't be combined with '{conflicting_key}'"
-                    )));
-                }
+        if let Some(dest_rect) = fields.dest_rect {
+            let reason = "sets position and scale";
+            for (field_name, is_set) in [
+                ("x", fields.x.is_some()),
+                ("y", fields.y.is_some()),
+                ("dest", fields.dest.is_some()),
+                ("scale", fields.scale.is_some()),
+            ] {
+                DrawParamFields::reject(is_set, field_name, "dest_rect", reason)?;
             }
             param = param.dest_rect(dest_rect.0);
         }
 
         // Position: either `dest = { x, y }` or `x`/`y` directly on the param table.
-        if let Some(dest) = table.get::<Option<LVec2>>("dest")? {
+        if let Some(dest) = fields.dest {
             param = param.dest(dest.0);
-        } else if table.contains_key("x")? || table.contains_key("y")? {
-            param = param.dest(Vec2::new(
-                read_number(&table, "x", 0.0)?,
-                read_number(&table, "y", 0.0)?,
-            ));
+        } else if fields.x.is_some() || fields.y.is_some() {
+            param = param.dest(Vec2::new(fields.x.unwrap_or(0.0), fields.y.unwrap_or(0.0)));
         }
-        if let Some(rotation) = table.get::<Option<f32>>("rotation")? {
+        if let Some(rotation) = fields.rotation {
             param = param.rotation(rotation);
         }
-        // Scale: a single number scales uniformly, a table is a Vec2.
-        match table.get::<Value>("scale")? {
-            Value::Nil => {}
-            Value::Number(uniform_scale) => param = param.scale(Vec2::splat(uniform_scale as f32)),
-            Value::Integer(uniform_scale) => param = param.scale(Vec2::splat(uniform_scale as f32)),
-            scale_table => param = param.scale(LVec2::from_lua(scale_table, lua)?.0),
+        if let Some(scale) = fields.scale {
+            param = param.scale(scale);
         }
-        if let Some(offset) = table.get::<Option<LVec2>>("offset")? {
+        if let Some(offset) = fields.offset {
             param = param.offset(offset.0);
         }
-        if let Some(color) = table.get::<Option<LColor>>("color")? {
+        if let Some(color) = fields.color {
             param = param.color(color.0);
         }
-        if let Some(source_rect) = table.get::<Option<LRect>>("src")? {
+        if let Some(source_rect) = fields.src {
             param = param.src(source_rect.0);
         }
-        if let Some(z_index) = table.get::<Option<i32>>("z")? {
+        if let Some(z_index) = fields.z {
             param = param.z(z_index);
         }
         Ok(LDrawParam(param))
@@ -320,6 +408,13 @@ mod tests {
             .err()
             .unwrap();
         assert!(error.to_string().contains("'position'"), "{error}");
+    }
+
+    #[test]
+    fn unknown_keys_are_errors() {
+        let lua = lua_with_value_types();
+        let error = draw_param_from_script(&lua, "return { x = 1, scael = 2 }").unwrap_err();
+        assert!(error.to_string().contains("unknown key 'scael'"), "{error}");
     }
 
     #[test]
