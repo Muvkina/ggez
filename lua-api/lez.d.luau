@@ -910,7 +910,7 @@ export type GamepadAxisName =
 
 -- ctx.gamepad. Gamepads are numbers, stable while connected. A number that isn't connected
 -- reads as nothing pressed and axes at 0 (gamepads come and go while a game runs).
-declare extern type GamepadApi with
+declare extern type Gamepad with
     -- The numbers of the connected gamepads.
     function list(self): { number }
     -- nil if the gamepad isn't connected.
@@ -1147,7 +1147,7 @@ declare extern type Context with
     graphics: Graphics
     audio: Audio
     fs: Fs
-    gamepad: GamepadApi
+    gamepad: Gamepad
 
     -- Ends the game at the start of the next frame.
     function request_quit(self): ()

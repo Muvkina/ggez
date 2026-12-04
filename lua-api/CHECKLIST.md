@@ -21,7 +21,9 @@ Last status update: 2026-12-02, checked against `crates/lez/src`.
 ## Open issues
 
 - [ ] **Hot reload must clear the `require` cache** (PLAN Phase 5, `lez_reload_script`).
-- [ ] **No drift test yet** between the bindings and `lez.d.luau` (PLAN "Verification").
+- [*] **Drift test** between the bindings and `lez.d.luau`
+  (`crates/lez/src/api/definition_file_tests.rs`): userdata methods, value types and the `ggez`
+  table, both directions. Not covered: `Context`'s fields, argument and return types.
 - [ ] **Bool options accept any value**: mlua converts every non-nil, non-false value to `true`,
       so `vsync = "yes"` is accepted. luau-lsp catches it through the declared types.
 

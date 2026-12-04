@@ -5,8 +5,8 @@ use mlua::{Lua, Result as LuaResult, Value};
 use crate::values::value_types::add_value_types;
 use crate::values::{decode_json, encode_json};
 
-/// Creates the global `ggez` table: the value types (`ggez.Vec2`, `ggez.Vec3`, `ggez.Rect`,
-/// `ggez.Color`, see `values/value_types.rs`) and the JSON functions. The table itself is
+/// Creates the global `ggez` table: the value types (`ggez.Vec2`, `ggez.Rect`, `ggez.Mat4`, ...,
+/// see `values/value_types.rs`) and the JSON functions. The table itself is
 /// plain; the sandbox makes it read-only.
 pub(crate) fn register(lua: &Lua) -> LuaResult<()> {
     let ggez_module = lua.create_table()?;

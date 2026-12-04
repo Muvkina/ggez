@@ -6,6 +6,8 @@
 
 pub mod audio;
 mod context;
+#[cfg(test)]
+mod definition_file_tests;
 mod fs;
 mod gamepad;
 mod globals;
