@@ -1199,6 +1199,10 @@ declare extern type Canvas with
     function set_default_text_shader(self): ()
     function set_sampler(self, sampler: SamplerName): ()
     function set_default_sampler(self): ()
+    -- Off by default. Merges consecutive draws with the same image, mesh and state into
+    -- one draw call when the canvas finishes; the picture is the same.
+    function set_batching(self, batching: boolean): ()
+    function batching(self): boolean
     function set_blend_mode(self, mode: BlendModeName): ()
     -- "Custom" never comes from scripts; it's only for modes built in Rust.
     function blend_mode(self): BlendModeName | "Custom"
@@ -1251,6 +1255,10 @@ declare extern type Canvas3d with
     function set_default_shader(self): ()
     function set_sampler(self, sampler: SamplerName): ()
     function set_default_sampler(self): ()
+    -- Off by default. Merges consecutive draws with the same image, mesh and state into
+    -- one draw call when the canvas finishes; the picture is the same.
+    function set_batching(self, batching: boolean): ()
+    function batching(self): boolean
     function set_scissor_rect(self, rect: Rect): ()
     function scissor_rect(self): Rect
     function set_default_scissor_rect(self): ()

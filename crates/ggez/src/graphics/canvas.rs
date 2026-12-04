@@ -35,6 +35,8 @@ pub struct Canvas {
     /// consecutive draws with the same state share it instead of each cloning it.
     states: Vec<DrawState>,
     text_shader: Shader,
+    /// Whether consecutive compatible draws are merged (see `set_batching`).
+    batching: bool,
     text_params: Option<ShaderParamsBinding>,
     blend_mode: BlendMode,
     premul_text: bool,
@@ -121,6 +123,7 @@ impl Canvas {
             draws: vec![],
             states: vec![],
             text_shader: default_text_shader(),
+            batching: false,
             text_params: None,
             blend_mode: BlendMode::ALPHA,
             premul_text: true,
@@ -128,6 +131,21 @@ impl Canvas {
             sort_by: |first, second| first.z.cmp(&second.z),
             queued_texts: Vec::new(),
         }
+    }
+
+    /// Turns automatic batching on or off (off by default). With batching, consecutive draws
+    /// that use the same mesh (every image uses the same quad), image and draw state become one
+    /// draw call when the canvas finishes, which makes many sprites much cheaper. The result
+    /// looks the same: a batch draws its parts in order.
+    #[inline]
+    pub fn set_batching(&mut self, batching: bool) {
+        self.batching = batching;
+    }
+
+    /// Whether automatic batching is on (see [`set_batching`](Self::set_batching)).
+    #[inline]
+    pub fn batching(&self) -> bool {
+        self.batching
     }
 
     /// Sets the shader to use when drawing meshes.
@@ -411,6 +429,7 @@ impl Canvas {
             .filter(|draw| matches!(draw.draw, Draw::Mesh { .. }))
             .count();
         let mut canvas = InternalCanvas::new(gfx, self.common.pass_target(None), plain_draw_count)?;
+        canvas.set_batching(self.batching);
 
         // Apply the canvas's current state first, then only what changes between draws.
         let initial_state = self.current_state();

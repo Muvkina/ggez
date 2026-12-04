@@ -73,6 +73,8 @@ pub struct Canvas3d {
     /// `Canvas::states`).
     states: Vec<DrawState3d>,
     alpha_mode: AlphaMode,
+    /// Whether consecutive compatible draws are merged (see `set_batching`).
+    batching: bool,
     sort_by: fn(&DrawParam3d, &DrawParam3d) -> Ordering,
     target_depth: Image,
 }
@@ -156,9 +158,25 @@ impl Canvas3d {
             draws: vec![],
             states: vec![],
             alpha_mode: AlphaMode::default(),
+            batching: false,
             sort_by: |first, second| first.z.cmp(&second.z),
             target_depth,
         }
+    }
+
+    /// Turns automatic batching on or off (off by default). With batching, consecutive draws
+    /// that use the same mesh (every image uses the same quad), image and draw state become one
+    /// draw call when the canvas finishes, which makes many sprites much cheaper. The result
+    /// looks the same: a batch draws its parts in order.
+    #[inline]
+    pub fn set_batching(&mut self, batching: bool) {
+        self.batching = batching;
+    }
+
+    /// Whether automatic batching is on (see [`set_batching`](Self::set_batching)).
+    #[inline]
+    pub fn batching(&self) -> bool {
+        self.batching
     }
 
     /// Sets the shader to use when drawing meshes.
@@ -362,6 +380,7 @@ impl Canvas3d {
             self.common.pass_target(Some(&self.target_depth)),
             plain_draw_count,
         )?;
+        canvas.set_batching(self.batching);
 
         // Apply the canvas's current state first, then only what changes between draws.
         let initial_state = self.current_state();

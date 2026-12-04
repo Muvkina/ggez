@@ -103,6 +103,12 @@ pub(crate) struct RenderPassCore<'a, PipelineKey> {
     /// The vertex and index buffers bound, so consecutive draws of one mesh (every sprite uses
     /// the same quad) don't rebind them. Bindings last through pipeline changes in a pass.
     mesh_buffers: Option<(wgpu::Buffer, wgpu::Buffer)>,
+    /// Whether consecutive plain draws are merged into one draw call (`draw_plain`).
+    batching: bool,
+    /// With batching, the plain draws waiting to be recorded as one call: index count and the
+    /// range of draw indexes (instances). Every other pass command records it first
+    /// (`flush_draws`), so it only ever covers draws with the same mesh, image and state.
+    pending_batch: Option<(u32, std::ops::Range<u32>)>,
 }
 
 /// A canvas's array of per-draw uniforms in a storage buffer. Plain draws (not instanced, not
@@ -273,6 +279,8 @@ impl<'a, PipelineKey: Copy + Eq + Hash> RenderPassCore<'a, PipelineKey> {
             uniform_staging: &mut gfx.uniform_staging,
             uniform_bind_group: None,
             mesh_buffers: None,
+            batching: false,
+            pending_batch: None,
         };
         let text_resources = TextResources {
             text_renderer: &mut gfx.text,
@@ -297,6 +305,7 @@ impl<'a, PipelineKey: Copy + Eq + Hash> RenderPassCore<'a, PipelineKey> {
     }
 
     pub fn set_scissor_rect(&mut self, (x, y, width, height): (u32, u32, u32, u32)) {
+        self.flush_draws();
         self.pass.set_scissor_rect(x, y, width, height);
     }
 
@@ -309,6 +318,7 @@ impl<'a, PipelineKey: Copy + Eq + Hash> RenderPassCore<'a, PipelineKey> {
     /// Binds `image` with the current sampler at bind group 1, unless both are already bound.
     pub fn set_image(&mut self, image: &Image) {
         if self.needs_texture(&image.view) {
+            self.flush_draws();
             let sampler = self
                 .sampler_cache
                 .get(&self.wgpu.device, self.current_sampler);
@@ -321,6 +331,7 @@ impl<'a, PipelineKey: Copy + Eq + Hash> RenderPassCore<'a, PipelineKey> {
     /// Binds a raw texture view (the text glyph cache) like [`set_image`](Self::set_image).
     pub fn set_texture_view(&mut self, view: wgpu::TextureView) {
         if self.needs_texture(&view) {
+            self.flush_draws();
             let sampler = self
                 .sampler_cache
                 .get(&self.wgpu.device, self.current_sampler);
@@ -416,6 +427,8 @@ impl<'a, PipelineKey: Copy + Eq + Hash> RenderPassCore<'a, PipelineKey> {
             storage.next_index == storage.capacity || storage.stride != stride
         });
         if needs_room {
+            // The pending batch's draws are in the old array.
+            self.flush_draws();
             // The first plain draw, or more than fit: a new array (earlier draws keep theirs).
             let capacity = self
                 .draw_storage
@@ -424,6 +437,9 @@ impl<'a, PipelineKey: Copy + Eq + Hash> RenderPassCore<'a, PipelineKey> {
                     storage.capacity as usize * 2
                 });
             self.reserve_draw_storage(capacity, stride);
+        }
+        if !self.draw_storage_bound {
+            self.flush_draws();
         }
         let storage = self
             .draw_storage
@@ -443,6 +459,32 @@ impl<'a, PipelineKey: Copy + Eq + Hash> RenderPassCore<'a, PipelineKey> {
         index
     }
 
+    /// Turns batching on or off for the following plain draws (see `pending_batch`).
+    pub fn set_batching(&mut self, batching: bool) {
+        self.flush_draws();
+        self.batching = batching;
+    }
+
+    /// Draws a plain draw: `index_count` indices of the bound mesh, with the uniforms at
+    /// `draw_index` (from `bind_draw_uniforms`). With batching, consecutive calls with the same
+    /// index count and consecutive draw indexes become one call over an instance range; the
+    /// GPU draws instances in order, so the result is the same.
+    pub fn draw_plain(&mut self, index_count: u32, draw_index: u32) {
+        if !self.batching {
+            self.pass
+                .draw_indexed(0..index_count, 0, draw_index..draw_index + 1);
+            return;
+        }
+        if let Some((batch_index_count, batch_draws)) = &mut self.pending_batch {
+            if *batch_index_count == index_count && batch_draws.end == draw_index {
+                batch_draws.end += 1;
+                return;
+            }
+        }
+        self.flush_draws();
+        self.pending_batch = Some((index_count, draw_index..draw_index + 1));
+    }
+
     /// Binds `binding_size` bytes of `allocation`, starting at `offset`, at group 0.
     pub fn bind_uniform_allocation(
         &mut self,
@@ -450,6 +492,7 @@ impl<'a, PipelineKey: Copy + Eq + Hash> RenderPassCore<'a, PipelineKey> {
         offset: u64,
         binding_size: u64,
     ) {
+        self.flush_draws();
         let reusable = self
             .uniform_bind_group
             .as_ref()
@@ -488,6 +531,7 @@ impl<'a, PipelineKey: Copy + Eq + Hash> RenderPassCore<'a, PipelineKey> {
                     bound_vertices == vertices && bound_indices == indices
                 });
         if !already_bound {
+            self.flush_draws();
             self.pass.set_vertex_buffer(0, vertices.slice(..));
             self.pass
                 .set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -510,6 +554,7 @@ impl<'a, PipelineKey: Copy + Eq + Hash> RenderPassCore<'a, PipelineKey> {
     /// the bind groups it expects: uniforms (0), texture (1), instances or an empty group (2),
     /// and the user shader's parameters (3).
     pub fn set_pipeline(&mut self, key: PipelineKey, description: PipelineDescription) {
+        self.flush_draws();
         self.dirty_pipeline = false;
         self.pipeline_key = Some(key);
         let device = &self.wgpu.device;
@@ -631,10 +676,23 @@ pub(crate) fn screen_to_mat(screen: Rect) -> glam::Mat4 {
     )
 }
 
+// Without the `PipelineKey` bounds, so `Drop` can use it.
+impl<PipelineKey> RenderPassCore<'_, PipelineKey> {
+    /// Records the pending batch, if any. Called before every other pass command, so a batch
+    /// never spans a change of mesh, image, pipeline, bindings or scissor rectangle.
+    pub fn flush_draws(&mut self) {
+        if let Some((index_count, draw_indexes)) = self.pending_batch.take() {
+            self.pass.draw_indexed(0..index_count, 0, draw_indexes);
+        }
+    }
+}
+
 impl<PipelineKey> Drop for RenderPassCore<'_, PipelineKey> {
     /// Uploads the draws' uniforms (see `UniformStaging`). In `Drop` so it also happens when a
     /// canvas stops early with an error.
     fn drop(&mut self) {
+        // The pass is still open here (fields drop after this), so a last batch can be recorded.
+        self.flush_draws();
         self.uniform_staging.upload(&self.wgpu.queue);
     }
 }

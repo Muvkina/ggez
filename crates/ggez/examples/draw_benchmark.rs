@@ -1,6 +1,7 @@
 //! Measures the CPU cost of drawing: `cargo run --release --features 3d --example
-//! draw_benchmark -- <scenario>`, with scenario one of `sprites`, `sprites_alternating`,
-//! `meshes2d`, `text`, `instanced2d`, `instanced2d_update_few`, `cubes3d` or `instanced3d`.
+//! draw_benchmark -- <scenario>`, with scenario one of `sprites`, `sprites_batched`,
+//! `sprites_alternating`, `meshes2d`, `text`, `instanced2d`, `instanced2d_update_few`, `cubes3d`,
+//! `cubes3d_batched` or `instanced3d`. The `_batched` variants turn on canvas batching.
 //!
 //! Each scenario runs several times per frame and prints the average time to record and finish
 //! its canvas, and the frame time, per run. Vsync is off, but some platforms (macOS) keep it on
@@ -50,9 +51,10 @@ impl event::EventHandler for Bench {
         let time = self.frame as f32 * 0.01;
         for repeat in 0..REPEATS {
             match self.scenario.as_str() {
-                "sprites" | "sprites_alternating" => {
+                "sprites" | "sprites_batched" | "sprites_alternating" => {
                     let alternate = self.scenario == "sprites_alternating";
                     let mut canvas = Canvas::from_frame(ctx, Color::BLACK);
+                    canvas.set_batching(self.scenario == "sprites_batched");
                     for index in 0..10_000 {
                         let image = &self.images[if alternate { index % 2 } else { 0 }];
                         let x = (index % 100) as f32 * 8.0 + time;
@@ -117,8 +119,9 @@ impl event::EventHandler for Bench {
                     canvas.draw(&*instances, DrawParam::new());
                     canvas.finish(ctx)?;
                 }
-                "cubes3d" => {
+                "cubes3d" | "cubes3d_batched" => {
                     let mut canvas = Canvas3d::from_frame(ctx, Color::BLACK);
+                    canvas.set_batching(self.scenario == "cubes3d_batched");
                     canvas.set_projection(camera_matrix());
                     for index in 0..10_000 {
                         let position = Vec3::new((index % 100) as f32, 0.0, (index / 100) as f32);

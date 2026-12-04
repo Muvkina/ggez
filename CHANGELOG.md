@@ -2,6 +2,9 @@
 
 ## Added
 
+- `Canvas::set_batching` / `Canvas3d::set_batching` (off by default): consecutive draws with the
+  same mesh, image and draw state become one draw call. The picture is the same; 10k sprites
+  take about half the CPU time.
 - Shader parameters with a layout built at runtime (for scripts): `UniformLayout` (fields added
   with `add_field(name, UniformType)`, offsets following WGSL's uniform rules),
   `DynamicShaderParams` (`set(name, UniformValue)`, then `upload`) and `UniformValue`.

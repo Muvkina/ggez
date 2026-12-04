@@ -115,9 +115,7 @@ impl<'a> InternalCanvas<'a> {
 
         self.core.set_mesh_buffers(&mesh.verts, &mesh.inds);
         // The instance index selects this draw's uniforms in the array (`draw.wgsl`).
-        self.core
-            .pass
-            .draw_indexed(0..mesh.index_count as _, 0, draw_index..draw_index + 1);
+        self.core.draw_plain(mesh.index_count as u32, draw_index);
     }
 
     pub fn draw_mesh_instances(
@@ -161,6 +159,7 @@ impl<'a> InternalCanvas<'a> {
         );
         self.core
             .bind_uniforms(uniforms.as_std140().as_bytes(), binding_size);
+        // `bind_uniforms` above recorded any pending batch.
         self.core.pass.set_bind_group(2, &instances.bind_group, &[]);
 
         self.core.set_mesh_buffers(&mesh.verts, &mesh.inds);
@@ -203,6 +202,8 @@ impl<'a> InternalCanvas<'a> {
                 self.set_blend_mode(BlendMode::PREMULTIPLIED);
             }
             self.update_pipeline(ShaderType::Text);
+            // The text renderer records into the pass directly.
+            self.core.flush_draws();
             self.text_renderer.draw_queued(
                 &self.core.wgpu.device,
                 &self.core.wgpu.queue,
@@ -214,6 +215,11 @@ impl<'a> InternalCanvas<'a> {
                 self.set_blend_mode(BlendMode::ALPHA);
             }
         }
+    }
+
+    /// Turns batching of plain draws on or off (see `RenderPassCore::draw_plain`).
+    pub fn set_batching(&mut self, batching: bool) {
+        self.core.set_batching(batching);
     }
 
     pub fn finish(mut self) {

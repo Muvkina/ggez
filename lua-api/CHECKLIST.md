@@ -138,6 +138,8 @@ param)` method
 - [*] P1 `set_scissor_rect(rect)` / `scissor_rect()` / `set_default_scissor_rect()`
 - [*] P1 `set_blend_mode(name)` / `blend_mode()`: CamelCase names (`"Alpha"`, `"Add"`, ...)
 - [*] P1 `set_sampler("Nearest" | "Linear")` / `set_default_sampler()`
+- [*] P2 `set_batching(bool)` / `batching()`: merges consecutive compatible draws (Canvas and
+      Canvas3d)
 - [*] P1 `draw_textured_mesh(mesh, image, param?)`
 - [*] P2 `draw` for `InstanceArray` (the array's image per instance)
 - [ ] P2 `draw` for `Quad`. Skip for now: an instance array with no image covers solid

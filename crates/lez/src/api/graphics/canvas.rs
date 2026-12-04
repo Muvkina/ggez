@@ -13,7 +13,9 @@ use super::{
 };
 use crate::api::context::ContextHandle;
 use crate::error::GameResultExt;
-use crate::values::{LColor, LDrawParam, LMat4, LRect, blend_mode, blend_mode_name, sampler};
+use crate::values::{
+    LBool, LColor, LDrawParam, LMat4, LRect, blend_mode, blend_mode_name, sampler,
+};
 #[cfg(feature = "3d")]
 use {
     crate::values::{LCamera3d, alpha_mode, alpha_mode_values},
@@ -118,6 +120,15 @@ impl UserData for LCanvas {
         methods.add_method_mut("set_default_sampler", |_lua, this, ()| {
             this.canvas_mut()?.set_default_sampler();
             Ok(())
+        });
+        // Off by default. Merges consecutive draws with the same image, mesh and state into
+        // one draw call; the picture is the same.
+        methods.add_method_mut("set_batching", |_lua, this, batching: LBool| {
+            this.canvas_mut()?.set_batching(batching.0);
+            Ok(())
+        });
+        methods.add_method_mut("batching", |_lua, this, ()| {
+            Ok(this.canvas_mut()?.batching())
         });
         methods.add_method_mut("set_blend_mode", |_lua, this, mode_name: String| {
             this.canvas_mut()?.set_blend_mode(blend_mode(&mode_name)?);
@@ -257,6 +268,15 @@ impl UserData for LCanvas3d {
         methods.add_method_mut("set_default_sampler", |_lua, this, ()| {
             this.canvas_mut()?.set_default_sampler();
             Ok(())
+        });
+        // Off by default. Merges consecutive draws with the same image, mesh and state into
+        // one draw call; the picture is the same.
+        methods.add_method_mut("set_batching", |_lua, this, batching: LBool| {
+            this.canvas_mut()?.set_batching(batching.0);
+            Ok(())
+        });
+        methods.add_method_mut("batching", |_lua, this, ()| {
+            Ok(this.canvas_mut()?.batching())
         });
         methods.add_method_mut("set_scissor_rect", |_lua, this, rect: LRect| {
             this.canvas_mut()?.set_scissor_rect(rect.0).lua()

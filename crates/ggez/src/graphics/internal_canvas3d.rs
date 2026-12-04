@@ -73,9 +73,7 @@ impl<'a> InternalCanvas3d<'a> {
         self.core
             .set_mesh_buffers(&mesh.vert_buffer, &mesh.ind_buffer);
         // The instance index selects this draw's uniforms in the array (`draw3d.wgsl`).
-        self.core
-            .pass
-            .draw_indexed(0..mesh.ind_len as _, 0, draw_index..draw_index + 1);
+        self.core.draw_plain(mesh.ind_len as u32, draw_index);
     }
 
     pub fn draw_mesh_instances(
@@ -105,6 +103,7 @@ impl<'a> InternalCanvas3d<'a> {
         );
         self.core
             .bind_uniforms(uniforms.as_std140().as_bytes(), binding_size);
+        // `bind_uniforms` above recorded any pending batch.
         self.core.pass.set_bind_group(2, &instances.bind_group, &[]);
 
         self.core
@@ -113,6 +112,11 @@ impl<'a> InternalCanvas3d<'a> {
             .pass
             .draw_indexed(0..mesh.ind_len as _, 0, 0..instances.len as _);
         Ok(())
+    }
+
+    /// Turns batching of plain draws on or off (see `RenderPassCore::draw_plain`).
+    pub fn set_batching(&mut self, batching: bool) {
+        self.core.set_batching(batching);
     }
 
     pub fn finish(self) {}
