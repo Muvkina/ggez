@@ -1,10 +1,12 @@
-//! Example that just prints out all the input events.
+//! Example that prints out all the input events, and draws a circle under every finger or
+//! stylus touching the screen (bigger when pressed harder, if the device reports force).
 
 use ggez::conf;
 use ggez::event::{self, Axis, Button, GamepadId};
 use ggez::glam::*;
 use ggez::graphics::{self, Color, DrawMode};
 use ggez::input::keyboard::KeyInput;
+use ggez::input::touch::{Touch, TouchTool};
 use ggez::{Context, GameResult};
 use winit::keyboard::Key;
 
@@ -12,15 +14,25 @@ struct MainState {
     pos_x: f32,
     pos_y: f32,
     mouse_down: bool,
+    /// A circle of radius 1, scaled per touch.
+    touch_circle: graphics::Mesh,
 }
 
 impl MainState {
-    fn new() -> MainState {
-        MainState {
+    fn new(ctx: &mut Context) -> GameResult<MainState> {
+        Ok(MainState {
             pos_x: 100.0,
             pos_y: 100.0,
             mouse_down: false,
-        }
+            touch_circle: graphics::Mesh::new_circle(
+                ctx,
+                DrawMode::fill(),
+                Vec2::ZERO,
+                1.0,
+                0.01,
+                Color::WHITE,
+            )?,
+        })
     }
 }
 
@@ -60,6 +72,22 @@ impl event::EventHandler for MainState {
             Color::WHITE,
         )?;
         canvas.draw(&rectangle, Vec2::new(0.0, 0.0));
+        for touch in ctx.touch.touches() {
+            let color = match touch.tool {
+                TouchTool::Finger => Color::YELLOW,
+                TouchTool::Stylus => Color::CYAN,
+                TouchTool::Eraser => Color::MAGENTA,
+                TouchTool::Unknown => Color::RED,
+            };
+            let radius = 20.0 + 40.0 * touch.force.unwrap_or(0.5);
+            canvas.draw(
+                &self.touch_circle,
+                graphics::DrawParam::new()
+                    .dest(touch.position)
+                    .scale(Vec2::splat(radius))
+                    .color(color),
+            );
+        }
         canvas.finish(ctx)?;
         Ok(())
     }
@@ -114,6 +142,35 @@ impl event::EventHandler for MainState {
             */
         }
         println!("Mouse motion, x: {x}, y: {y}, relative x: {xrel}, relative y: {yrel}");
+        Ok(())
+    }
+
+    fn touch_event(&mut self, ctx: &mut Context, touch: &Touch) -> GameResult {
+        println!(
+            "Touch {:?}: id {}, tool {:?}, x: {}, y: {}, force {:?}, altitude {:?}, azimuth {:?} \
+             ({} down)",
+            touch.phase,
+            touch.id,
+            touch.tool,
+            touch.position.x,
+            touch.position.y,
+            touch.force,
+            touch.altitude,
+            touch.azimuth,
+            ctx.touch.count()
+        );
+        Ok(())
+    }
+
+    fn hover_event(
+        &mut self,
+        _ctx: &mut Context,
+        x: f32,
+        y: f32,
+        altitude: Option<f32>,
+        azimuth: Option<f32>,
+    ) -> GameResult {
+        println!("Stylus hovering, x: {x}, y: {y}, altitude {altitude:?}, azimuth {azimuth:?}");
         Ok(())
     }
 
@@ -185,7 +242,7 @@ pub fn main() -> GameResult {
             .fullscreen_type(conf::FullscreenType::Windowed)
             .resizable(true),
     );
-    event::run(cb, |_ctx| {
+    event::run(cb, |ctx| {
         // remove the comment to see how physical mouse coordinates can differ
         // from logical game coordinates when the screen coordinate system changes
         // canvas.set_screen_coordinates(Rect::new(20.0, 50.0, 2000.0, 1000.0));
@@ -193,7 +250,6 @@ pub fn main() -> GameResult {
         // alternatively, resizing the window also leads to screen coordinates
         // and physical window size being out of sync
 
-        let state = MainState::new();
-        Ok(state)
+        MainState::new(ctx)
     })
 }

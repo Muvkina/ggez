@@ -2,6 +2,14 @@
 
 ## Added
 
+- Multi-touch and stylus input: `ctx.touch` (`TouchContext`) holds every finger and stylus on
+  the screen as a `Touch` (id, phase, `TouchTool`, position and previous position, force,
+  stylus altitude and azimuth, timestamp), plus the touches that started or ended this frame.
+  Pens and Apple Pencil touching the screen are touches with `TouchTool::Stylus` or `Eraser`.
+- `EventHandler::hover_event`: a stylus above the screen (web, Windows, Wayland).
+- `TouchContext::set_emulates_mouse`: whether the first touch also acts as the left mouse
+  button (on by default; applies from the next touch). Losing focus or being suspended cancels
+  every touch.
 - `Canvas::set_batching` / `Canvas3d::set_batching` (off by default): consecutive draws with the
   same mesh, image and draw state become one draw call. The picture is the same; 10k sprites
   take about half the CPU time.
@@ -43,6 +51,12 @@
 
 ## Changed
 
+- **Breaking:** `EventHandler::touch_event(ctx, touch: &Touch)` replaces `touch_event(ctx, phase,
+  x, y)`. Mouse emulation no longer lives in the default `touch_event`, so overriding it keeps
+  the mouse callbacks working; only the first touch drives the mouse, and a second finger no
+  longer moves it. Pens touching the screen are touches now, not the mouse (their barrel button
+  is still a mouse button, and a hovering pen still moves the mouse while emulation is on).
+  Custom context types also need `HasMut<TouchContext>`.
 - **Breaking:** `Canvas::set_shader_params`, `Canvas::set_text_shader_params` and
   `Canvas3d::set_shader_params` take `&impl AnyShaderParams` (`ShaderParams` or
   `DynamicShaderParams`) instead of `&ShaderParams<Uniforms>`. Existing calls still compile.

@@ -14,6 +14,7 @@ mod math;
 mod names;
 mod options;
 mod text_fragment;
+mod touch;
 mod uniforms;
 pub(crate) mod value_types;
 
@@ -34,6 +35,7 @@ pub(crate) use names::{
 };
 pub use options::{LCursorIcon, LFullscreenType, merge_window_mode};
 pub use text_fragment::{LTextFragment, check_text_scale};
+pub(crate) use touch::{touch_list, touch_table};
 pub use uniforms::{LUniformLayout, uniform_value};
 
 use mlua::{Error as LuaError, Result as LuaResult, Table, Value};

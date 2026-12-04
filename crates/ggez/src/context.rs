@@ -65,6 +65,8 @@ pub struct Context {
     pub keyboard: input::keyboard::KeyboardContext,
     /// Mouse input context.
     pub mouse: input::mouse::MouseContext,
+    /// Touch and stylus input context.
+    pub touch: input::touch::TouchContext,
     /// Gamepad input context.
     pub gamepad: GamepadContext,
     /// Fields used by all contexts
@@ -207,6 +209,13 @@ impl HasMut<input::mouse::MouseContext> for Context {
     }
 }
 
+impl HasMut<input::touch::TouchContext> for Context {
+    #[inline]
+    fn retrieve_mut(&mut self) -> &mut input::touch::TouchContext {
+        &mut self.touch
+    }
+}
+
 impl HasMut<GamepadContext> for Context {
     #[inline]
     fn retrieve_mut(&mut self) -> &mut GamepadContext {
@@ -239,6 +248,7 @@ impl Context {
             audio: audio_context,
             keyboard: input::keyboard::KeyboardContext::new(),
             mouse: input::mouse::MouseContext::new(),
+            touch: input::touch::TouchContext::new(),
             gamepad: GamepadContext::new()?,
             fields: ContextFields {
                 conf,

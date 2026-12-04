@@ -19,13 +19,16 @@ use winit::{
     dpi,
     event::{
         ButtonSource, ElementState, MouseButton, MouseScrollDelta, PointerKind, PointerSource,
-        TouchPhase, WindowEvent,
+        TabletToolButton, TabletToolData, TouchPhase, WindowEvent,
     },
     event_loop::{ControlFlow, EventLoop},
     keyboard::{Key, NamedKey},
 };
 
 use crate::graphics::GraphicsContext;
+use crate::input::touch::{
+    touch_id_for_pointer, AppliedTouch, TouchContext, TouchUpdate, STYLUS_TOUCH_ID,
+};
 use crate::input::{self, keyboard::KeyInput};
 use crate::{
     context::{ContextFields, HasMut},
@@ -69,6 +72,8 @@ pub enum ErrorOrigin {
     KeyUpEvent,
     /// error originated in `touch_event()`
     TouchEvent,
+    /// error originated in `hover_event()`
+    HoverEvent,
     /// error originated in `gamepad_button_down_event()`
     GamepadButtonDownEvent,
     /// error originated in `gamepad_button_up_event()`
@@ -183,28 +188,29 @@ where
         Ok(())
     }
 
-    /// An event from a touchscreen has been triggered; it provides the x and y location
-    /// inside the window as well as the state of the tap (such as Started, Moved, Ended, etc)
-    /// By default, touch events will trigger mouse behavior
-    fn touch_event(&mut self, ctx: &mut C, phase: TouchPhase, x: f64, y: f64) -> Result<(), E> {
-        let mouse = HasMut::<input::mouse::MouseContext>::retrieve_mut(ctx);
-        mouse.handle_move(x as f32, y as f32);
+    /// A finger or stylus touched the screen, moved, lifted, or was cancelled by the system
+    /// (see [`Touch::phase`](input::touch::Touch::phase)). Every touch has its own id, so
+    /// several fingers can be followed at once; `ctx.touch` holds all touches that are down.
+    ///
+    /// The first touch also acts as the left mouse button by default, calling the mouse
+    /// callbacks after this one (see
+    /// [`TouchContext::set_emulates_mouse`](input::touch::TouchContext::set_emulates_mouse)).
+    fn touch_event(&mut self, _ctx: &mut C, _touch: &input::touch::Touch) -> Result<(), E> {
+        Ok(())
+    }
 
-        match phase {
-            TouchPhase::Started => {
-                mouse.set_button(MouseButton::Left, true);
-                self.mouse_button_down_event(ctx, MouseButton::Left, x as f32, y as f32)?;
-            }
-            TouchPhase::Moved => {
-                let diff = mouse.last_delta();
-                self.mouse_motion_event(ctx, x as f32, y as f32, diff.x, diff.y)?;
-            }
-            TouchPhase::Ended | TouchPhase::Cancelled => {
-                mouse.set_button(MouseButton::Left, false);
-                self.mouse_button_up_event(ctx, MouseButton::Left, x as f32, y as f32)?;
-            }
-        }
-
+    /// A stylus moved above the screen without touching it, at `x`, `y` in physical pixels.
+    /// `altitude` and `azimuth` are its angles in radians, as in
+    /// [`Touch`](input::touch::Touch), when the device reports them. Only some platforms
+    /// report hovering (web, Windows, Wayland).
+    fn hover_event(
+        &mut self,
+        _ctx: &mut C,
+        _x: f32,
+        _y: f32,
+        _altitude: Option<f32>,
+        _azimuth: Option<f32>,
+    ) -> Result<(), E> {
         Ok(())
     }
 
@@ -336,6 +342,7 @@ where
         + HasMut<GraphicsContext>
         + HasMut<input::keyboard::KeyboardContext>
         + HasMut<input::mouse::MouseContext>
+        + HasMut<input::touch::TouchContext>
         + HasMut<GamepadContext>
         + HasMut<crate::timer::TimeContext>,
     MakeContext: FnOnce(&dyn ActiveEventLoop) -> MakeContextFuture + 'static,
@@ -391,6 +398,7 @@ where
         + HasMut<GraphicsContext>
         + HasMut<input::keyboard::KeyboardContext>
         + HasMut<input::mouse::MouseContext>
+        + HasMut<input::touch::TouchContext>
         + HasMut<GamepadContext>
         + HasMut<crate::timer::TimeContext>,
 {
@@ -415,6 +423,7 @@ where
         + HasMut<GraphicsContext>
         + HasMut<input::keyboard::KeyboardContext>
         + HasMut<input::mouse::MouseContext>
+        + HasMut<input::touch::TouchContext>
         + HasMut<GamepadContext>
         + HasMut<crate::timer::TimeContext>,
 {
@@ -457,6 +466,7 @@ where
         + HasMut<GraphicsContext>
         + HasMut<input::keyboard::KeyboardContext>
         + HasMut<input::mouse::MouseContext>
+        + HasMut<input::touch::TouchContext>
         + HasMut<GamepadContext>
         + HasMut<crate::timer::TimeContext>,
 {
@@ -561,6 +571,7 @@ where
         + HasMut<GraphicsContext>
         + HasMut<input::keyboard::KeyboardContext>
         + HasMut<input::mouse::MouseContext>
+        + HasMut<input::touch::TouchContext>
         + HasMut<GamepadContext>
         + HasMut<crate::timer::TimeContext>,
 {
@@ -580,6 +591,7 @@ where
         + HasMut<GraphicsContext>
         + HasMut<input::keyboard::KeyboardContext>
         + HasMut<input::mouse::MouseContext>
+        + HasMut<input::touch::TouchContext>
         + HasMut<GamepadContext>
         + HasMut<crate::timer::TimeContext>,
 {
@@ -684,7 +696,7 @@ pub enum FrameOutcome {
 
 /// Runs one frame of the game: handles a pending quit request, ticks the timer, delivers
 /// gamepad events, calls `update`, then `draw` between `begin_frame` and `end_frame`, and saves
-/// the keyboard and mouse state for the `is_just_pressed`-style queries.
+/// the keyboard, mouse and touch state for the `is_just_pressed`-style queries.
 ///
 /// [`run`] calls this for every frame. Call it yourself when another app drives the frames,
 /// such as a host app drawing into its own view (see `examples/hosted_surface.rs`): once per
@@ -698,6 +710,7 @@ where
         + HasMut<GraphicsContext>
         + HasMut<input::keyboard::KeyboardContext>
         + HasMut<input::mouse::MouseContext>
+        + HasMut<input::touch::TouchContext>
         + HasMut<GamepadContext>
         + HasMut<crate::timer::TimeContext>,
 {
@@ -718,6 +731,7 @@ where
         + HasMut<GraphicsContext>
         + HasMut<input::keyboard::KeyboardContext>
         + HasMut<input::mouse::MouseContext>
+        + HasMut<input::touch::TouchContext>
         + HasMut<GamepadContext>
         + HasMut<crate::timer::TimeContext>,
 {
@@ -793,6 +807,7 @@ where
     // The "previous frame" state behind `is_key_just_pressed` and similar queries.
     HasMut::<input::keyboard::KeyboardContext>::retrieve_mut(ctx).save_keyboard_state();
     HasMut::<input::mouse::MouseContext>::retrieve_mut(ctx).save_mouse_state();
+    HasMut::<TouchContext>::retrieve_mut(ctx).save_touch_state();
     outcome
 }
 
@@ -818,10 +833,21 @@ where
     C: HasMut<ContextFields>
         + HasMut<GraphicsContext>
         + HasMut<input::keyboard::KeyboardContext>
-        + HasMut<input::mouse::MouseContext>,
+        + HasMut<input::mouse::MouseContext>
+        + HasMut<input::touch::TouchContext>,
 {
     update_context_for_window_event(ctx, &mut event);
 
+    // Fingers and pens touching the screen were recorded by `update_context_for_window_event`
+    // (and losing focus cancelled every touch).
+    let (touch_outcome, delivered_touches) = deliver_pending_touches(ctx, state);
+    if touch_outcome == FrameOutcome::Quit {
+        return FrameOutcome::Quit;
+    }
+    if delivered_touches && !matches!(event, WindowEvent::Focused(_)) {
+        return touch_outcome;
+    }
+    let hover_is_mouse = HasMut::<TouchContext>::retrieve_mut(ctx).hover_moves_mouse();
     let callback_result = match event {
         WindowEvent::SurfaceResized(size) => Some((
             state.resize_event(ctx, size.width as f32, size.height as f32),
@@ -868,23 +894,23 @@ where
                 ErrorOrigin::MouseWheelEvent,
             ))
         }
-        // winit 0.31 reports mouse, touch and pen input as pointer events. Fingers go to
-        // `touch_event` (which emulates the mouse by default); mice and pens are the mouse.
+        // winit 0.31 reports mouse, touch and pen input as pointer events. Fingers and pens
+        // touching the screen were delivered above; these are the events for touches that
+        // weren't down (their start came before the game did).
         WindowEvent::PointerButton {
-            state: element_state,
-            position,
-            button: ButtonSource::Touch { .. },
+            button:
+                ButtonSource::Touch { .. }
+                | ButtonSource::TabletTool {
+                    button: TabletToolButton::Contact,
+                    ..
+                },
             ..
-        } => {
-            let phase = match element_state {
-                ElementState::Pressed => TouchPhase::Started,
-                ElementState::Released => TouchPhase::Ended,
-            };
-            Some((
-                state.touch_event(ctx, phase, position.x, position.y),
-                ErrorOrigin::TouchEvent,
-            ))
         }
+        | WindowEvent::PointerMoved {
+            source: PointerSource::Touch { .. },
+            ..
+        } => None,
+        // A pen's other buttons (the barrel button) are mouse buttons.
         WindowEvent::PointerButton {
             state: element_state,
             button,
@@ -905,14 +931,12 @@ where
                 ),
             })
         }
+        // A pen that isn't touching the screen (one that is was delivered above).
         WindowEvent::PointerMoved {
             position,
-            source: PointerSource::Touch { .. },
+            source: PointerSource::TabletTool { data, .. },
             ..
-        } => Some((
-            state.touch_event(ctx, TouchPhase::Moved, position.x, position.y),
-            ErrorOrigin::TouchEvent,
-        )),
+        } => return deliver_hover(ctx, state, position, data),
         WindowEvent::PointerMoved { .. } => {
             let mouse = HasMut::<input::mouse::MouseContext>::retrieve_mut(ctx);
             let (position, delta) = (mouse.position(), mouse.last_delta());
@@ -921,11 +945,13 @@ where
                 ErrorOrigin::MouseMotionEvent,
             ))
         }
-        WindowEvent::PointerEntered { kind, .. } if !is_touch(kind) => Some((
-            state.mouse_enter_or_leave(ctx, true),
-            ErrorOrigin::MouseEnterOrLeave,
-        )),
-        WindowEvent::PointerLeft { kind, .. } if !is_touch(kind) => Some((
+        WindowEvent::PointerEntered { kind, .. } if is_mouse_pointer(kind, hover_is_mouse) => {
+            Some((
+                state.mouse_enter_or_leave(ctx, true),
+                ErrorOrigin::MouseEnterOrLeave,
+            ))
+        }
+        WindowEvent::PointerLeft { kind, .. } if is_mouse_pointer(kind, hover_is_mouse) => Some((
             state.mouse_enter_or_leave(ctx, false),
             ErrorOrigin::MouseEnterOrLeave,
         )),
@@ -937,11 +963,136 @@ where
             return stop_game(ctx);
         }
     }
+    current_outcome(ctx)
+}
+
+/// `Continue` unless the game was told to stop (for example by `quit_event`).
+fn current_outcome<C: HasMut<ContextFields>>(ctx: &mut C) -> FrameOutcome {
     if HasMut::<ContextFields>::retrieve_mut(ctx).continuing {
         FrameOutcome::Continue
     } else {
         FrameOutcome::Quit
     }
+}
+
+/// Delivers the touch events recorded for the current event (see `deliver_touch`). Returns
+/// the outcome and whether there were any.
+fn deliver_pending_touches<S, C, E>(ctx: &mut C, state: &mut S) -> (FrameOutcome, bool)
+where
+    S: EventHandler<C, E>,
+    E: std::fmt::Debug + From<GameError>,
+    C: HasMut<ContextFields> + HasMut<input::mouse::MouseContext> + HasMut<TouchContext>,
+{
+    let pending = HasMut::<TouchContext>::retrieve_mut(ctx).take_pending();
+    let mut outcome = FrameOutcome::Continue;
+    for applied in &pending {
+        outcome = deliver_touch(ctx, state, *applied);
+        if outcome == FrameOutcome::Quit {
+            break;
+        }
+    }
+    let delivered = !pending.is_empty();
+    HasMut::<TouchContext>::retrieve_mut(ctx).return_pending_buffer(pending);
+    (outcome, delivered)
+}
+
+/// Presses, moves and releases the emulated mouse for the touch events recorded for the
+/// current event that drive it.
+fn emulate_mouse_for_pending_touches<C>(ctx: &mut C)
+where
+    C: HasMut<input::mouse::MouseContext> + HasMut<TouchContext>,
+{
+    let pending_count = HasMut::<TouchContext>::retrieve_mut(ctx).pending().len();
+    for index in 0..pending_count {
+        let applied = HasMut::<TouchContext>::retrieve_mut(ctx).pending()[index];
+        if !applied.drives_mouse {
+            continue;
+        }
+        let touch = applied.touch;
+        let mouse = HasMut::<input::mouse::MouseContext>::retrieve_mut(ctx);
+        mouse.handle_move(touch.position.x, touch.position.y);
+        match touch.phase {
+            TouchPhase::Started => mouse.set_button(MouseButton::Left, true),
+            TouchPhase::Moved => {}
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                mouse.set_button(MouseButton::Left, false);
+            }
+        }
+    }
+}
+
+/// Calls `touch_event` for a recorded touch event, then, when the touch drives the emulated
+/// mouse, the matching mouse callback (the mouse state was updated with the touch).
+fn deliver_touch<S, C, E>(ctx: &mut C, state: &mut S, applied: AppliedTouch) -> FrameOutcome
+where
+    S: EventHandler<C, E>,
+    E: std::fmt::Debug + From<GameError>,
+    C: HasMut<ContextFields> + HasMut<input::mouse::MouseContext>,
+{
+    let touch = applied.touch;
+    let touch_result = state.touch_event(ctx, &touch);
+    if is_fatal_error(ctx, touch_result, state, ErrorOrigin::TouchEvent) {
+        return stop_game(ctx);
+    }
+    if applied.drives_mouse {
+        let (x, y) = (touch.position.x, touch.position.y);
+        let (mouse_result, origin) = match touch.phase {
+            TouchPhase::Started => (
+                state.mouse_button_down_event(ctx, MouseButton::Left, x, y),
+                ErrorOrigin::MouseButtonDownEvent,
+            ),
+            TouchPhase::Moved => {
+                let delta = HasMut::<input::mouse::MouseContext>::retrieve_mut(ctx).last_delta();
+                (
+                    state.mouse_motion_event(ctx, x, y, delta.x, delta.y),
+                    ErrorOrigin::MouseMotionEvent,
+                )
+            }
+            TouchPhase::Ended | TouchPhase::Cancelled => (
+                state.mouse_button_up_event(ctx, MouseButton::Left, x, y),
+                ErrorOrigin::MouseButtonUpEvent,
+            ),
+        };
+        if is_fatal_error(ctx, mouse_result, state, origin) {
+            return stop_game(ctx);
+        }
+    }
+    current_outcome(ctx)
+}
+
+/// Calls `hover_event` for a pen above the screen, then `mouse_motion_event` when touches
+/// emulate the mouse (the mouse position was updated with the pen's).
+fn deliver_hover<S, C, E>(
+    ctx: &mut C,
+    state: &mut S,
+    position: dpi::PhysicalPosition<f64>,
+    data: TabletToolData,
+) -> FrameOutcome
+where
+    S: EventHandler<C, E>,
+    E: std::fmt::Debug + From<GameError>,
+    C: HasMut<ContextFields> + HasMut<input::mouse::MouseContext> + HasMut<TouchContext>,
+{
+    let (x, y) = (position.x as f32, position.y as f32);
+    let angle = data.angle();
+    let hover_result = state.hover_event(
+        ctx,
+        x,
+        y,
+        angle.map(|angle| angle.altitude as f32),
+        angle.map(|angle| angle.azimuth as f32),
+    );
+    if is_fatal_error(ctx, hover_result, state, ErrorOrigin::HoverEvent) {
+        return stop_game(ctx);
+    }
+    if HasMut::<TouchContext>::retrieve_mut(ctx).hover_moves_mouse() {
+        let delta = HasMut::<input::mouse::MouseContext>::retrieve_mut(ctx).last_delta();
+        let motion_result = state.mouse_motion_event(ctx, x, y, delta.x, delta.y);
+        if is_fatal_error(ctx, motion_result, state, ErrorOrigin::MouseMotionEvent) {
+            return stop_game(ctx);
+        }
+    }
+    current_outcome(ctx)
 }
 
 /// Delivers one device event to the game: raw mouse motion (unaccelerated, and still reported
@@ -979,8 +1130,17 @@ where
     C: HasMut<ContextFields>
         + HasMut<GraphicsContext>
         + HasMut<input::keyboard::KeyboardContext>
-        + HasMut<input::mouse::MouseContext>,
+        + HasMut<input::mouse::MouseContext>
+        + HasMut<TouchContext>,
 {
+    // Touches that are down won't get their ends while the app is in the background.
+    let touches = HasMut::<TouchContext>::retrieve_mut(ctx);
+    touches.clear_pending();
+    touches.cancel_all();
+    emulate_mouse_for_pending_touches(ctx);
+    if deliver_pending_touches(ctx, state).0 == FrameOutcome::Quit {
+        return FrameOutcome::Quit;
+    }
     let result = state.suspend_event(ctx);
     if is_fatal_error(ctx, result, state, ErrorOrigin::SuspendEvent) {
         return stop_game(ctx);
@@ -1063,9 +1223,93 @@ where
     false
 }
 
-/// True for finger touches. Mice and pens (tablet tools) are handled as the mouse.
-fn is_touch(kind: PointerKind) -> bool {
-    matches!(kind, PointerKind::Touch(_))
+/// True for pointers that act as the mouse: mice, and a pen above the screen while
+/// `hover_is_mouse` (`TouchContext::hover_moves_mouse`). Fingers, and pens touching the screen,
+/// are touches.
+fn is_mouse_pointer(kind: PointerKind, hover_is_mouse: bool) -> bool {
+    match kind {
+        PointerKind::Touch(_) => false,
+        PointerKind::TabletTool(_) => hover_is_mouse,
+        _ => true,
+    }
+}
+
+/// The touch update for a finger or pen touching the screen, or `None` for any other event
+/// (including a pen moving above the screen).
+fn touch_update_for_event(touches: &TouchContext, event: &WindowEvent) -> Option<TouchUpdate> {
+    let point = |position: &dpi::PhysicalPosition<f64>| mint::Point2 {
+        x: position.x as f32,
+        y: position.y as f32,
+    };
+    let button_phase = |element_state: &ElementState| match element_state {
+        ElementState::Pressed => TouchPhase::Started,
+        ElementState::Released => TouchPhase::Ended,
+    };
+    match event {
+        WindowEvent::PointerButton {
+            state: element_state,
+            position,
+            button: ButtonSource::Touch { finger_id, force },
+            ..
+        } => Some(TouchUpdate::finger(
+            finger_id.into_raw() as u64,
+            button_phase(element_state),
+            point(position),
+            *force,
+        )),
+        WindowEvent::PointerButton {
+            state: element_state,
+            position,
+            button:
+                ButtonSource::TabletTool {
+                    kind,
+                    button: TabletToolButton::Contact,
+                    data,
+                },
+            ..
+        } => Some(TouchUpdate::stylus(
+            *kind,
+            button_phase(element_state),
+            point(position),
+            data,
+        )),
+        WindowEvent::PointerMoved {
+            position,
+            source: PointerSource::Touch { finger_id, force },
+            ..
+        } => Some(TouchUpdate::finger(
+            finger_id.into_raw() as u64,
+            TouchPhase::Moved,
+            point(position),
+            *force,
+        )),
+        // Only a pen touching the screen is a touch; above it, it hovers.
+        WindowEvent::PointerMoved {
+            position,
+            source: PointerSource::TabletTool { kind, data },
+            ..
+        } if touches.touch(STYLUS_TOUCH_ID).is_some() => Some(TouchUpdate::stylus(
+            *kind,
+            TouchPhase::Moved,
+            point(position),
+            data,
+        )),
+        // Leaving without a release: the system cancelled the touch.
+        WindowEvent::PointerLeft { position, kind, .. } => {
+            let id = touch_id_for_pointer(*kind)?;
+            let touch = touches.touch(id)?;
+            Some(TouchUpdate {
+                id,
+                phase: TouchPhase::Cancelled,
+                tool: touch.tool,
+                position: position.as_ref().map_or(touch.position, point),
+                force: None,
+                altitude: touch.altitude,
+                azimuth: touch.azimuth,
+            })
+        }
+        _ => None,
+    }
 }
 
 /// Feeds a `DeviceEvent` into the `Context` so it can update any internal
@@ -1086,12 +1330,17 @@ where
 /// state it needs to, such as detecting window resizes.  If you are
 /// rolling your own event loop, you should call this on the events you
 /// receive before processing them yourself.
+///
+/// This also records touches (`ctx.touch`) and the mouse state they emulate. Call either this
+/// or [`handle_window_event`] for an event, not both: `handle_window_event` does this itself,
+/// and a second call would record the touch twice.
 pub fn process_window_event<C>(ctx: &mut C, _: &mut WindowId, event: &mut WindowEvent)
 where
     C: HasMut<ContextFields>
         + HasMut<GraphicsContext>
         + HasMut<input::keyboard::KeyboardContext>
-        + HasMut<input::mouse::MouseContext>,
+        + HasMut<input::mouse::MouseContext>
+        + HasMut<input::touch::TouchContext>,
 {
     update_context_for_window_event(ctx, event);
 }
@@ -1102,8 +1351,24 @@ where
     C: HasMut<ContextFields>
         + HasMut<GraphicsContext>
         + HasMut<input::keyboard::KeyboardContext>
-        + HasMut<input::mouse::MouseContext>,
+        + HasMut<input::mouse::MouseContext>
+        + HasMut<input::touch::TouchContext>,
 {
+    // The touch events recorded here are the ones `handle_window_event` delivers.
+    let touches = HasMut::<TouchContext>::retrieve_mut(ctx);
+    touches.clear_pending();
+    let touch_update = touch_update_for_event(touches, event);
+    if let Some(update) = touch_update {
+        let _recorded = touches.apply(update);
+    } else if matches!(event, WindowEvent::Focused(false)) {
+        // Touches that are down won't get their ends.
+        touches.cancel_all();
+    }
+    emulate_mouse_for_pending_touches(ctx);
+    if touch_update.is_some() {
+        return;
+    }
+    let hover_is_mouse = HasMut::<TouchContext>::retrieve_mut(ctx).hover_moves_mouse();
     match event {
         WindowEvent::SurfaceResized(size) => {
             let gfx = HasMut::<GraphicsContext>::retrieve_mut(ctx);
@@ -1115,14 +1380,18 @@ where
                 gfx.resize_external(size.width, size.height, scale_factor);
             }
         }
-        // Finger touches update the mouse through `EventHandler::touch_event` instead.
+        // Touches were handled above. A pen above the screen moves the mouse when touches
+        // emulate it and none drives it.
         WindowEvent::PointerMoved {
             position: physical_position,
             source,
             ..
-        } if !matches!(source, PointerSource::Touch { .. }) => {
-            let mouse = HasMut::<input::mouse::MouseContext>::retrieve_mut(ctx);
-            mouse.handle_move(physical_position.x as f32, physical_position.y as f32);
+        } => {
+            let is_pen = matches!(source, PointerSource::TabletTool { .. });
+            if !is_pen || hover_is_mouse {
+                let mouse = HasMut::<input::mouse::MouseContext>::retrieve_mut(ctx);
+                mouse.handle_move(physical_position.x as f32, physical_position.y as f32);
+            }
         }
         // winit 0.31 no longer sends a `PointerMoved` after `PointerEntered`, so take the
         // position from the enter event.
@@ -1130,13 +1399,12 @@ where
             position: physical_position,
             kind,
             ..
-        } if !is_touch(*kind) => {
+        } if is_mouse_pointer(*kind, hover_is_mouse) => {
             let mouse = HasMut::<input::mouse::MouseContext>::retrieve_mut(ctx);
             mouse.handle_move(physical_position.x as f32, physical_position.y as f32);
         }
-        WindowEvent::PointerButton { button, state, .. }
-            if !matches!(button, ButtonSource::Touch { .. }) =>
-        {
+        // Mouse buttons, and a pen's other buttons (touches were handled above).
+        WindowEvent::PointerButton { button, state, .. } => {
             if let Some(mouse_button) = button.clone().mouse_button() {
                 let mouse = HasMut::<input::mouse::MouseContext>::retrieve_mut(ctx);
                 mouse.set_button(mouse_button, *state == ElementState::Pressed);

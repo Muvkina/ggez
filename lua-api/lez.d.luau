@@ -36,7 +36,12 @@
 --   -- Control keys (Enter, Backspace, Tab, ...) come only through key events.
 --   function text_input_event(ctx: Context, text: string) end
 --
---   -- Touches also arrive as left-button mouse events for now (PLAN Phase 2).
+--   -- A finger or stylus touched the screen, moved, lifted or was cancelled (touch.phase).
+--   -- The first touch also arrives as left-button mouse events unless
+--   -- ctx.touch:set_emulates_mouse(false).
+--   function touch_event(ctx: Context, touch: Touch) end
+--   -- A stylus above the screen without touching it (web, Windows, Wayland). Angles in radians.
+--   function hover_event(ctx: Context, x: number, y: number, altitude: number?, azimuth: number?) end
 --   function mouse_button_down_event(ctx: Context, button: MouseButtonName, x: number, y: number) end
 --   function mouse_button_up_event(ctx: Context, button: MouseButtonName, x: number, y: number) end
 --   function mouse_motion_event(ctx: Context, x: number, y: number, delta_x: number, delta_y: number) end
@@ -301,6 +306,31 @@ export type TextFragment = {
 }
 
 export type ModifierName = "Shift" | "Control" | "Alt" | "Meta"
+
+export type TouchPhaseName = "Started" | "Moved" | "Ended" | "Cancelled"
+export type TouchToolName = "Finger" | "Stylus" | "Eraser" | "Unknown"
+
+-- One finger or stylus, as of its latest event (a snapshot: it doesn't update). Positions are
+-- in physical pixels, like the mouse.
+export type Touch = {
+    -- Stays the same while the touch is down; may be reused by a later touch.
+    id: number,
+    phase: TouchPhaseName,
+    tool: TouchToolName,
+    x: number,
+    y: number,
+    -- Position at the touch's previous event (same as x, y when it started).
+    previous_x: number,
+    previous_y: number,
+    -- 0 to 1; nil when the device doesn't report pressure.
+    force: number?,
+    -- Stylus only, radians: 0 flat on the screen, pi/2 upright.
+    altitude: number?,
+    -- Stylus only, radians clockwise from the screen's x axis.
+    azimuth: number?,
+    -- Seconds since the game started.
+    timestamp: number,
+}
 
 -- "Button6" to "Button32" are extra buttons on mice that have them.
 export type MouseButtonName =
@@ -942,6 +972,22 @@ declare extern type Mouse with
     function cursor(self): CursorName
 end
 
+-- ctx.touch: fingers and styluses on the screen.
+declare extern type Touches with
+    -- The touches that are down, in the order they started.
+    function touches(self): { Touch }
+    -- The touch with this id, or nil if it isn't down.
+    function get(self, id: number): Touch?
+    function count(self): number
+    -- Touches that started this frame (some may have ended already).
+    function just_started(self): { Touch }
+    -- Touches that ended or were cancelled this frame.
+    function just_ended(self): { Touch }
+    -- Whether the first touch also acts as the left mouse button (on by default).
+    function emulates_mouse(self): boolean
+    function set_emulates_mouse(self, emulates_mouse: boolean): ()
+end
+
 -- ctx.window. Sizes and positions are in physical pixels.
 declare extern type Window with
     -- Size of the drawable area. Returns width, height.
@@ -1143,6 +1189,7 @@ declare extern type Context with
     time: Time
     keyboard: Keyboard
     mouse: Mouse
+    touch: Touches
     window: Window
     graphics: Graphics
     audio: Audio

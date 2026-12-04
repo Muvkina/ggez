@@ -1,4 +1,4 @@
-//! `ctx.keyboard` and `ctx.mouse` (touch and motion are added here as they're bound).
+//! `ctx.keyboard`, `ctx.mouse` and `ctx.touch` (motion is added here when it's bound).
 
 use ggez::Context;
 use ggez::glam::Vec2;
@@ -10,7 +10,9 @@ use mlua::{LuaSerdeExt, UserData, UserDataFields, UserDataMethods};
 
 use super::context::{ContextHandle, add_namespace};
 use crate::error::GameResultExt;
-use crate::values::{LBool, LCursorIcon, key_code, logical_key, modifier, mouse_button};
+use crate::values::{
+    LBool, LCursorIcon, key_code, logical_key, modifier, mouse_button, touch_list, touch_table,
+};
 
 /// The `ctx.keyboard` namespace. Keys are physical keys named by winit `KeyCode` variant
 /// (`"KeyA"`, `"Space"`, `"ArrowLeft"`, ...), so they don't depend on the keyboard layout. The
@@ -129,8 +131,47 @@ impl UserData for MouseApi {
     }
 }
 
-/// Adds the `ctx.keyboard` and `ctx.mouse` fields.
+/// The `ctx.touch` namespace: fingers and styluses on the screen, as touch tables (see
+/// `values::touch_table`).
+pub(crate) struct TouchApi(ContextHandle);
+
+impl UserData for TouchApi {
+    fn add_methods<Methods: UserDataMethods<Self>>(methods: &mut Methods) {
+        methods.add_method("touches", |lua, this, ()| {
+            this.0.with(|ctx| touch_list(lua, ctx.touch.touches()))?
+        });
+        // `nil` when no touch with this id is down.
+        methods.add_method("get", |lua, this, id: u64| {
+            this.0.with(|ctx| {
+                ctx.touch
+                    .touch(id)
+                    .map(|touch| touch_table(lua, touch))
+                    .transpose()
+            })?
+        });
+        methods.add_method("count", |_lua, this, ()| {
+            this.0.with(|ctx| ctx.touch.count())
+        });
+        methods.add_method("just_started", |lua, this, ()| {
+            this.0
+                .with(|ctx| touch_list(lua, ctx.touch.just_started()))?
+        });
+        methods.add_method("just_ended", |lua, this, ()| {
+            this.0.with(|ctx| touch_list(lua, ctx.touch.just_ended()))?
+        });
+        methods.add_method("emulates_mouse", |_lua, this, ()| {
+            this.0.with(|ctx| ctx.touch.emulates_mouse())
+        });
+        methods.add_method("set_emulates_mouse", |_lua, this, emulates_mouse: LBool| {
+            this.0
+                .with_mut(|ctx| ctx.touch.set_emulates_mouse(emulates_mouse.0))
+        });
+    }
+}
+
+/// Adds the `ctx.keyboard`, `ctx.mouse` and `ctx.touch` fields.
 pub(crate) fn add_context_fields(fields: &mut impl UserDataFields<Context>) {
     add_namespace(fields, "keyboard", KeyboardApi);
     add_namespace(fields, "mouse", MouseApi);
+    add_namespace(fields, "touch", TouchApi);
 }

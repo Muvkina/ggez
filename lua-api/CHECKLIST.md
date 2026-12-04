@@ -61,7 +61,9 @@ Last status update: 2026-12-02, checked against `crates/lez/src`.
 - [*] P1 `mouse_enter_or_leave(ctx, entered)`
 - [*] P2 `raw_mouse_motion_event(ctx, dx, dy)`
 - [*] Errors: printed with hook name and traceback (`on_error`), then ggez's default (close)
-- [ ] P2 `touch_event`: stays ggez's mouse emulation until PLAN Phase 2 (`touch_event(ctx, touch)`)
+- [*] P2 `touch_event(ctx, touch)`: fingers and styluses (id, phase, tool, position, force, angles);
+  the first touch also drives the mouse hooks unless `ctx.touch:set_emulates_mouse(false)`
+- [*] P2 `hover_event(ctx, x, y, altitude?, azimuth?)`: stylus above the screen
 - [*] P2 `gamepad_button_down_event(ctx, button, id)` / `gamepad_button_up_event` /
   `gamepad_axis_event(ctx, axis, value, id)`
 
@@ -301,7 +303,9 @@ Done 2026-12-03 (`api/graphics/shader.rs`, `values/uniforms.rs`, example
 
 ## 19. Later phases (see PLAN.md)
 
-- [ ] `ctx.touch` and `touch_event(ctx, touch)` (Phase 2)
+- [*] `ctx.touch`: `touches()`, `get(id)`, `count()`, `just_started()`, `just_ended()`,
+  `emulates_mouse()` / `set_emulates_mouse(bool)` (Phase 2)
+- [ ] Stylus gestures (Pencil double-tap/squeeze): with the Swift host (Phase 5)
 - [ ] `ctx.motion` (Phase 3)
 - [ ] Window methods on embedded hosts return a Lua error (Phase 1, `SurfaceHost`)
 

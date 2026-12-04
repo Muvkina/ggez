@@ -80,15 +80,10 @@ impl MouseContext {
     /// Updates delta and position values.
     /// The inputs are interpreted as pixel coordinates inside the window.
     ///
-    /// This function is called internally whenever the mouse moves to a new location.
-    /// It can also be used to simulate mouse input.
-    /// (It gets called inside the default implementation of the
-    /// [`touch_event`](../../event/trait.EventHandler.html#method.touch_event), for example.)
+    /// This function is called internally whenever the mouse moves to a new location (and
+    /// when a touch emulates the mouse). It can also be used to simulate mouse input.
     /// Calling this function alone won't trigger a
     /// [`mouse_motion_event`](../../event/trait.EventHandler.html#method.mouse_motion_event) though.
-    /// (Note that the default implementation of
-    /// [`touch_event`](../../event/trait.EventHandler.html#method.touch_event) DOES trigger one, but
-    /// it does so by invoking it on the `EventHandler` manually.)
     pub fn handle_move(&mut self, new_x: f32, new_y: f32) {
         let current_delta = self.delta();
         let current_pos = self.position();
@@ -212,13 +207,8 @@ pub fn button_just_released(ctx: &Context, button: MouseButton) -> bool {
 ///
 /// This function is called internally whenever the mouse moves to a new location.
 /// It can also be used to simulate mouse input.
-/// (It gets called inside the default implementation of the
-/// [`touch_event`](../../event/trait.EventHandler.html#method.touch_event), for example.)
 /// Calling this function alone won't trigger a
 /// [`mouse_motion_event`](../../event/trait.EventHandler.html#method.mouse_motion_event) though.
-/// (Note that the default implementation of
-/// [`touch_event`](../../event/trait.EventHandler.html#method.touch_event) DOES trigger one, but
-/// it does so by invoking it on the `EventHandler` manually.)
 #[deprecated(since = "0.8.0", note = "Use `ctx.mouse.handle_move` instead")]
 pub fn handle_move(ctx: &mut Context, new_x: f32, new_y: f32) {
     ctx.mouse.handle_move(new_x, new_y);

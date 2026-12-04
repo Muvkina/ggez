@@ -8,7 +8,10 @@ use ggez::{
     filesystem::Filesystem,
     glam::*,
     graphics::{self, Color, GraphicsContext},
-    input::{self, gamepad::GamepadContext, keyboard::KeyboardContext, mouse::MouseContext},
+    input::{
+        self, gamepad::GamepadContext, keyboard::KeyboardContext, mouse::MouseContext,
+        touch::TouchContext,
+    },
     timer::{self, TimeContext},
     GameResult,
 };
@@ -18,6 +21,7 @@ struct MyContext {
     gfx: GraphicsContext,
     keyboard: KeyboardContext,
     mouse: MouseContext,
+    touch: TouchContext,
     gamepad: GamepadContext,
     time: TimeContext,
     fields: ContextFields,
@@ -62,6 +66,13 @@ impl HasMut<input::keyboard::KeyboardContext> for MyContext {
     #[inline]
     fn retrieve_mut(&mut self) -> &mut input::keyboard::KeyboardContext {
         &mut self.keyboard
+    }
+}
+
+impl HasMut<TouchContext> for MyContext {
+    #[inline]
+    fn retrieve_mut(&mut self) -> &mut TouchContext {
+        &mut self.touch
     }
 }
 
@@ -137,6 +148,7 @@ pub fn main() -> GameResult {
                         time: timer_context,
                         keyboard: input::keyboard::KeyboardContext::new(),
                         mouse: input::mouse::MouseContext::new(),
+                        touch: TouchContext::new(),
                         gamepad: GamepadContext::new()?,
                         fields: ContextFields {
                             conf,

@@ -3,6 +3,8 @@
 --   Type          text appears in the typing line (text_input_event)
 --   Backspace     deletes the last character (key_down_event)
 --   Mouse         buttons, motion, wheel, entering and leaving the window
+--   Touch         fingers and styluses (touch screens, pen tablets): logged, and a circle
+--                 follows each touch; a stylus above the screen logs hover_event
 --   Resize/focus  resize the window or switch to another app
 --   Escape        requests quitting with ctx:request_quit (lez doesn't quit on Escape by itself)
 --   Quitting      closing the window or Escape both go through quit_event, which cancels the
@@ -17,6 +19,8 @@ local log_lines: { string } = {}
 local typed_text = ""
 local last_mouse_motion = "none yet"
 local quit_attempts = 0
+-- A circle of radius 1, scaled to draw each touch (made once in setup, not every frame).
+local touch_circle: Mesh
 
 local function log(message: string)
     print(message)
@@ -28,6 +32,7 @@ end
 
 function setup(ctx: Context)
     ctx.window:set_title("lez events")
+    touch_circle = ctx.graphics:new_circle("fill", 0, 0, 1, ggez.Color.YELLOW, 0.01)
     log("setup")
 end
 
@@ -64,6 +69,25 @@ end
 
 function mouse_motion_event(ctx: Context, x: number, y: number, delta_x: number, delta_y: number)
     last_mouse_motion = string.format("%.0f, %.0f (moved %.1f, %.1f)", x, y, delta_x, delta_y)
+end
+
+function touch_event(ctx: Context, touch: Touch)
+    -- Moves are frequent: show them on screen (the circles in draw) but don't log them.
+    if touch.phase ~= "Moved" then
+        log(string.format(
+            "touch_event %s %s #%d at %.0f, %.0f (force %s)",
+            touch.phase,
+            touch.tool,
+            touch.id,
+            touch.x,
+            touch.y,
+            tostring(touch.force)
+        ))
+    end
+end
+
+function hover_event(ctx: Context, x: number, y: number, altitude: number?, azimuth: number?)
+    last_mouse_motion = string.format("stylus hovering at %.0f, %.0f", x, y)
 end
 
 function mouse_wheel_event(ctx: Context, x: number, y: number)
@@ -107,5 +131,10 @@ function draw(ctx: Context)
     local text = ctx.graphics:new_text(table.concat(lines, "\n"))
     text:set_scale(20)
     canvas:draw(text, { x = 16, y = 16 })
+
+    for _, touch in ctx.touch:touches() do
+        local radius = 20 + 40 * (touch.force or 0.5)
+        canvas:draw(touch_circle, { x = touch.x, y = touch.y, scale = ggez.Vec2.new(radius, radius) })
+    end
     canvas:finish(ctx)
 end
