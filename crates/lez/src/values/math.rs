@@ -48,7 +48,8 @@ impl IntoLua for LVec3 {
 }
 
 /// A rotation from a `ggez.Quat` value, normalized: glam expects unit quaternions, and scripts
-/// building one with `Quat.new` or combining many can be slightly off.
+/// building one with `Quat.new` or combining many can be slightly off. Returned to scripts as
+/// is (device motion's attitude).
 pub struct LQuat(pub Quat);
 
 impl FromLua for LQuat {
@@ -67,6 +68,19 @@ impl FromLua for LQuat {
             )));
         }
         Ok(LQuat(rotation.normalize()))
+    }
+}
+
+impl IntoLua for LQuat {
+    fn into_lua(self, lua: &Lua) -> LuaResult<Value> {
+        let rotation = self.0;
+        let fields = [
+            ("x", rotation.x),
+            ("y", rotation.y),
+            ("z", rotation.z),
+            ("w", rotation.w),
+        ];
+        new_value_table(lua, ValueType::Quat, &fields).map(Value::Table)
     }
 }
 

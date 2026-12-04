@@ -306,7 +306,9 @@ Done 2026-12-03 (`api/graphics/shader.rs`, `values/uniforms.rs`, example
 - [*] `ctx.touch`: `touches()`, `get(id)`, `count()`, `just_started()`, `just_ended()`,
   `emulates_mouse()` / `set_emulates_mouse(bool)` (Phase 2)
 - [ ] Stylus gestures (Pencil double-tap/squeeze): with the Swift host (Phase 5)
-- [ ] `ctx.motion` (Phase 3)
+- [*] `ctx.motion`: `available()`, `sample()` -> `{ attitude, rotation_rate, gravity,
+  user_acceleration }` or nil (Phase 3; samples come from a host app until the iOS/Android
+  backends exist)
 - [ ] Window methods on embedded hosts return a Lua error (Phase 1, `SurfaceHost`)
 
 ## 20. 3D (`3d` feature, on by default with `gltf` and `obj`)

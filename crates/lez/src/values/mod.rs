@@ -11,6 +11,7 @@ mod color;
 mod draw_param;
 mod json;
 mod math;
+mod motion;
 mod names;
 mod options;
 mod text_fragment;
@@ -26,6 +27,7 @@ pub use draw_param::LDrawParam3d;
 pub use draw_param::{LDrawMode, LDrawParam};
 pub use json::{decode_json, encode_json};
 pub use math::{LMat4, LQuat, LRect, LVec2, LVec3};
+pub(crate) use motion::motion_sample_table;
 #[cfg(feature = "3d")]
 pub(crate) use names::{alpha_mode, alpha_mode_values};
 pub(crate) use names::{

@@ -67,6 +67,8 @@ pub struct Context {
     pub mouse: input::mouse::MouseContext,
     /// Touch and stylus input context.
     pub touch: input::touch::TouchContext,
+    /// Device motion (gyroscope and accelerometer) context.
+    pub motion: input::motion::MotionContext,
     /// Gamepad input context.
     pub gamepad: GamepadContext,
     /// Fields used by all contexts
@@ -249,6 +251,7 @@ impl Context {
             keyboard: input::keyboard::KeyboardContext::new(),
             mouse: input::mouse::MouseContext::new(),
             touch: input::touch::TouchContext::new(),
+            motion: input::motion::MotionContext::new(),
             gamepad: GamepadContext::new()?,
             fields: ContextFields {
                 conf,

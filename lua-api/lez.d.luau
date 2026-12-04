@@ -988,6 +988,26 @@ declare extern type Touches with
     function set_emulates_mouse(self, emulates_mouse: boolean): ()
 end
 
+-- One reading of the device's motion sensors. Vectors use the device's axes: held in its natural
+-- orientation (portrait on phones), x points right, y up, z out of the screen.
+export type MotionSample = {
+    -- Rotation from a fixed frame (z up, away from gravity) to the device's axes.
+    attitude: Quat,
+    -- Radians per second around each device axis.
+    rotation_rate: Vec3,
+    -- m/s^2, pointing down: about (0, 0, -9.81) with the device flat, screen up.
+    gravity: Vec3,
+    -- m/s^2 the user moves the device with, without gravity.
+    user_acceleration: Vec3,
+}
+
+-- ctx.motion: gyroscope and accelerometer on phones and tablets.
+declare extern type Motion with
+    -- false on desktop, and until the device reports motion.
+    function available(self): boolean
+    function sample(self): MotionSample?
+end
+
 -- ctx.window. Sizes and positions are in physical pixels.
 declare extern type Window with
     -- Size of the drawable area. Returns width, height.
@@ -1190,6 +1210,7 @@ declare extern type Context with
     keyboard: Keyboard
     mouse: Mouse
     touch: Touches
+    motion: Motion
     window: Window
     graphics: Graphics
     audio: Audio

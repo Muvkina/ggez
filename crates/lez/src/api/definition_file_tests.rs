@@ -25,7 +25,7 @@ use super::graphics::{
 };
 #[cfg(feature = "3d")]
 use super::graphics::{LCanvas3d, LInstanceArray3d, LMesh3d, LModel};
-use super::input::{KeyboardApi, MouseApi, TouchApi};
+use super::input::{KeyboardApi, MotionApi, MouseApi, TouchApi};
 use super::time::TimeApi;
 use super::window::WindowApi;
 
@@ -167,6 +167,7 @@ fn registered_userdata_types(lua: &Lua) -> Vec<(&'static str, BTreeSet<String>)>
         ("Keyboard", registered_methods::<KeyboardApi>(lua)),
         ("Mouse", registered_methods::<MouseApi>(lua)),
         ("Touches", registered_methods::<TouchApi>(lua)),
+        ("Motion", registered_methods::<MotionApi>(lua)),
         ("Gamepad", registered_methods::<GamepadApi>(lua)),
         ("Window", registered_methods::<WindowApi>(lua)),
         ("Fs", registered_methods::<FsApi>(lua)),

@@ -2,6 +2,9 @@
 
 ## Added
 
+- Device motion: `ctx.motion` (`MotionContext`) with the latest `MotionSample` (attitude,
+  rotation rate, gravity, user acceleration). Host apps provide samples with `set_sample`;
+  platform backends for iOS and Android are planned. Unavailable on desktop.
 - Multi-touch and stylus input: `ctx.touch` (`TouchContext`) holds every finger and stylus on
   the screen as a `Touch` (id, phase, `TouchTool`, position and previous position, force,
   stylus altitude and azimuth, timestamp), plus the touches that started or ended this frame.

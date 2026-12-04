@@ -1,4 +1,4 @@
-//! `ctx.keyboard`, `ctx.mouse` and `ctx.touch` (motion is added here when it's bound).
+//! `ctx.keyboard`, `ctx.mouse`, `ctx.touch` and `ctx.motion`.
 
 use ggez::Context;
 use ggez::glam::Vec2;
@@ -11,7 +11,8 @@ use mlua::{LuaSerdeExt, UserData, UserDataFields, UserDataMethods};
 use super::context::{ContextHandle, add_namespace};
 use crate::error::GameResultExt;
 use crate::values::{
-    LBool, LCursorIcon, key_code, logical_key, modifier, mouse_button, touch_list, touch_table,
+    LBool, LCursorIcon, key_code, logical_key, modifier, motion_sample_table, mouse_button,
+    touch_list, touch_table,
 };
 
 /// The `ctx.keyboard` namespace. Keys are physical keys named by winit `KeyCode` variant
@@ -169,9 +170,31 @@ impl UserData for TouchApi {
     }
 }
 
-/// Adds the `ctx.keyboard`, `ctx.mouse` and `ctx.touch` fields.
+/// The `ctx.motion` namespace: the device's gyroscope and accelerometer (see
+/// `values::motion_sample_table`).
+pub(crate) struct MotionApi(ContextHandle);
+
+impl UserData for MotionApi {
+    fn add_methods<Methods: UserDataMethods<Self>>(methods: &mut Methods) {
+        methods.add_method("available", |_lua, this, ()| {
+            this.0.with(|ctx| ctx.motion.available())
+        });
+        // `nil` when there's no sample (desktop, or no sensors).
+        methods.add_method("sample", |lua, this, ()| {
+            this.0.with(|ctx| {
+                ctx.motion
+                    .sample()
+                    .map(|sample| motion_sample_table(lua, &sample))
+                    .transpose()
+            })?
+        });
+    }
+}
+
+/// Adds the `ctx.keyboard`, `ctx.mouse`, `ctx.touch` and `ctx.motion` fields.
 pub(crate) fn add_context_fields(fields: &mut impl UserDataFields<Context>) {
     add_namespace(fields, "keyboard", KeyboardApi);
     add_namespace(fields, "mouse", MouseApi);
     add_namespace(fields, "touch", TouchApi);
+    add_namespace(fields, "motion", MotionApi);
 }
