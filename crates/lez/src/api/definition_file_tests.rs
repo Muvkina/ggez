@@ -62,15 +62,15 @@ fn declared_extern_types() -> Vec<(String, BTreeSet<String>)> {
             if let Some(finished) = current.take() {
                 types.push(finished);
             }
-        } else if let Some((_, methods)) = current.as_mut() {
-            if let Some(rest) = trimmed.strip_prefix("function ") {
-                let name: String = rest
-                    .chars()
-                    .take_while(|character| *character != '(')
-                    .collect();
-                if !name.starts_with("__") {
-                    methods.insert(name);
-                }
+        } else if let Some((_, methods)) = current.as_mut()
+            && let Some(rest) = trimmed.strip_prefix("function ")
+        {
+            let name: String = rest
+                .chars()
+                .take_while(|character| *character != '(')
+                .collect();
+            if !name.starts_with("__") {
+                methods.insert(name);
             }
         }
     }
@@ -109,10 +109,10 @@ fn declared_ggez_table() -> (BTreeSet<String>, Vec<(String, BTreeSet<String>)>) 
             if trimmed.ends_with('{') {
                 nested.push((name.to_string(), BTreeSet::new()));
             }
-        } else if indentation == 8 {
-            if let Some((_, members)) = nested.last_mut() {
-                members.insert(name.to_string());
-            }
+        } else if indentation == 8
+            && let Some((_, members)) = nested.last_mut()
+        {
+            members.insert(name.to_string());
         }
     }
     (top_level, nested)
@@ -149,6 +149,8 @@ fn registered_methods<T: UserData + 'static>(lua: &Lua) -> BTreeSet<String> {
 
 /// The registered methods of every bound userdata type, by declared name.
 fn registered_userdata_types(lua: &Lua) -> Vec<(&'static str, BTreeSet<String>)> {
+    // `mut` only for the 3D types below.
+    #[cfg_attr(not(feature = "3d"), allow(unused_mut))]
     let mut types = vec![
         ("Image", registered_methods::<LImage>(lua)),
         ("ScreenImage", registered_methods::<LScreenImage>(lua)),
